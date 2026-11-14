@@ -33,6 +33,40 @@ export const HAND_LANDMARKS = Object.freeze({
 export const HAND_CONNECTIONS = HandLandmarker.HAND_CONNECTIONS;
 
 /**
+ * Palm landmark indices defined by MediaPipe
+ */
+export const PALM_LANDMARKS = Object.freeze({
+  WRIST: 0,
+  THUMB_CMC: 1,
+  INDEX_FINGER_MCP: 5,
+  MIDDLE_FINGER_MCP: 9,
+  RING_FINGER_MCP: 13,
+  PINKY_MCP: 17,
+});
+
+export const PALM_LANDMARK_INDICES = Object.freeze([
+  0,  // WRIST
+  1,  // THUMB_CMC
+  5,  // INDEX_FINGER_MCP
+  9,  // MIDDLE_FINGER_MCP
+  13, // RING_FINGER_MCP
+  17, // PINKY_MCP
+]);
+
+/**
+ * Palm boundary connections for forming the palm polygon and skeleton
+ */
+export const PALM_CONNECTIONS = Object.freeze([
+  [0, 1],   // WRIST -> THUMB_CMC
+  [1, 5],   // THUMB_CMC -> INDEX_FINGER_MCP
+  [5, 9],   // INDEX_FINGER_MCP -> MIDDLE_FINGER_MCP
+  [9, 13],  // MIDDLE_FINGER_MCP -> RING_FINGER_MCP
+  [13, 17], // RING_FINGER_MCP -> PINKY_MCP
+  [17, 0],  // PINKY_MCP -> WRIST
+  [0, 9],   // WRIST -> MIDDLE_FINGER_MCP (central axis)
+]);
+
+/**
  * Convenient wrapper around MediaPipe HandLandmarker.
  * Handles model loading, webcam capture, video streaming loop, result formatting,
  * and automatic distance & height estimation of the hand in the camera stream.
@@ -40,7 +74,7 @@ export const HAND_CONNECTIONS = HandLandmarker.HAND_CONNECTIONS;
 export class HandDetector {
   /**
    * @param {Object} [options]
-   * @param {number} [options.numHands=2] Maximum number of hands to detect
+   * @param {number} [options.numHands=1] Maximum number of hands to detect
    * @param {'VIDEO'|'IMAGE'} [options.runningMode='VIDEO'] Detection mode
    * @param {number} [options.minHandDetectionConfidence=0.5] Minimum detection confidence
    * @param {number} [options.minHandPresenceConfidence=0.5] Minimum presence confidence
@@ -50,12 +84,13 @@ export class HandDetector {
    * @param {number} [options.palmReferenceSize=0.10] Physical palm span in meters (~10cm from wrist to middle knuckle)
    * @param {number} [options.distanceSmoothingAlpha=0.35] Exponential smoothing factor for distance (0-1)
    * @param {number} [options.heightSmoothingAlpha=0.35] Exponential smoothing factor for vertical height (0-1)
+   * @param {number} [options.directionSmoothingAlpha=0.35] Exponential smoothing factor for palm direction (0-1)
    * @param {string} [options.wasmLoaderPath] Custom wasm loader path
    * @param {string} [options.modelAssetPath] Custom hand landmarker task model path
    */
   constructor(options = {}) {
     this.options = {
-      numHands: 2,
+      numHands: 1,
       runningMode: 'VIDEO',
       minHandDetectionConfidence: 0.5,
       minHandPresenceConfidence: 0.5,
@@ -65,6 +100,7 @@ export class HandDetector {
       palmReferenceSize: 0.10,
       distanceSmoothingAlpha: 0.35,
       heightSmoothingAlpha: 0.35,
+      directionSmoothingAlpha: 0.35,
       wasmLoaderPath: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.2/wasm',
       modelAssetPath:
         'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
@@ -82,6 +118,7 @@ export class HandDetector {
     this._resultCallbacks = new Set();
     this._smoothedDistances = new Map();
     this._smoothedHeights = new Map();
+    this._smoothedDirections = new Map();
   }
 
   /**
@@ -302,6 +339,199 @@ export class HandDetector {
   }
 
   /**
+   * Estimate the palm's 3D pointing direction, normal facing direction,
+   * orientation angles (pitch, yaw, roll), and palm center.
+   *
+   * @param {Array<{x: number, y: number, z: number}>} landmarks Normalized 21 landmarks
+   * @param {Array<{x: number, y: number, z: number}>} [worldLandmarks=[]] Metric 3D landmarks
+   * @param {string} [handedness='Right'] 'Left' or 'Right'
+   * @param {string|number} [handKey=null] Key for exponential smoothing
+   * @returns {{
+   *   pointing: { x: number, y: number, z: number, direction: string },
+   *   normal: { x: number, y: number, z: number, facing: string },
+   *   lateral: { x: number, y: number, z: number },
+   *   center: { x: number, y: number, z: number },
+   *   euler: { pitch: number, yaw: number, roll: number },
+   *   pointingDirection: string,
+   *   facing: string
+   * }}
+   */
+  estimatePalmDirection(landmarks, worldLandmarks = [], handedness = 'Right', handKey = null) {
+    if (!landmarks || landmarks.length < 18) {
+      return {
+        pointing: { x: 0, y: 1, z: 0, direction: 'Up' },
+        normal: { x: 0, y: 0, z: 1, facing: 'Facing Camera' },
+        lateral: { x: 1, y: 0, z: 0 },
+        center: { x: 0, y: 0, z: 0 },
+        euler: { pitch: 90, yaw: 0, roll: 0 },
+        pointingDirection: 'Up',
+        facing: 'Facing Camera',
+      };
+    }
+
+    // Prefer metric 3D worldLandmarks for true scale proportions, fallback to normalized landmarks
+    const pts = worldLandmarks && worldLandmarks.length === 21 ? worldLandmarks : landmarks;
+
+    // Transform into camera view space:
+    // In mirrored webcam view, x is flipped (-x), y is inverted (-y so UP is positive), z is inverted (-z so closer is +z)
+    const toViewSpace = (pt) => ({
+      x: -pt.x,
+      y: -pt.y,
+      z: -pt.z,
+    });
+
+    const pWrist = toViewSpace(pts[PALM_LANDMARKS.WRIST]);
+    const pThumb = toViewSpace(pts[PALM_LANDMARKS.THUMB_CMC]);
+    const pIndex = toViewSpace(pts[PALM_LANDMARKS.INDEX_FINGER_MCP]);
+    const pMiddle = toViewSpace(pts[PALM_LANDMARKS.MIDDLE_FINGER_MCP]);
+    const pRing = toViewSpace(pts[PALM_LANDMARKS.RING_FINGER_MCP]);
+    const pPinky = toViewSpace(pts[PALM_LANDMARKS.PINKY_MCP]);
+
+    // Palm centroid
+    const palmPts = [pWrist, pThumb, pIndex, pMiddle, pRing, pPinky];
+    const center = palmPts.reduce(
+      (acc, p) => ({ x: acc.x + p.x / 6, y: acc.y + p.y / 6, z: acc.z + p.z / 6 }),
+      { x: 0, y: 0, z: 0 }
+    );
+
+    // Knuckles center (index, middle, ring, pinky MCPs)
+    const knucklesCenter = {
+      x: (pIndex.x + pMiddle.x + pRing.x + pPinky.x) / 4,
+      y: (pIndex.y + pMiddle.y + pRing.y + pPinky.y) / 4,
+      z: (pIndex.z + pMiddle.z + pRing.z + pPinky.z) / 4,
+    };
+
+    // Pointing vector: from wrist towards knuckles
+    const rawUx = knucklesCenter.x - pWrist.x;
+    const rawUy = knucklesCenter.y - pWrist.y;
+    const rawUz = knucklesCenter.z - pWrist.z;
+    const uLen = Math.hypot(rawUx, rawUy, rawUz) || 1;
+    const uUnit = { x: rawUx / uLen, y: rawUy / uLen, z: rawUz / uLen };
+
+    // Lateral vector: across the palm (Pinky MCP to Index MCP)
+    const rawVx = pIndex.x - pPinky.x;
+    const rawVy = pIndex.y - pPinky.y;
+    const rawVz = pIndex.z - pPinky.z;
+    const vLen = Math.hypot(rawVx, rawVy, rawVz) || 1;
+    const vUnit = { x: rawVx / vLen, y: rawVy / vLen, z: rawVz / vLen };
+
+    // Normal vector perpendicular to palm:
+    // In mirrored video, for a Right hand, u x v points outward from the palm face.
+    // For a Left hand, v x u points outward from the palm face.
+    const isLeft = String(handedness).toLowerCase().includes('left');
+    let rawNx, rawNy, rawNz;
+    if (isLeft) {
+      rawNx = vUnit.y * uUnit.z - vUnit.z * uUnit.y;
+      rawNy = vUnit.z * uUnit.x - vUnit.x * uUnit.z;
+      rawNz = vUnit.x * uUnit.y - vUnit.y * uUnit.x;
+    } else {
+      rawNx = uUnit.y * vUnit.z - uUnit.z * vUnit.y;
+      rawNy = uUnit.z * vUnit.x - uUnit.x * vUnit.z;
+      rawNz = uUnit.x * vUnit.y - uUnit.y * vUnit.x;
+    }
+    const nLen = Math.hypot(rawNx, rawNy, rawNz) || 1;
+    const nUnit = { x: rawNx / nLen, y: rawNy / nLen, z: rawNz / nLen };
+
+    // Re-orthogonalized lateral vector: n x u
+    const orthoVx = nUnit.y * uUnit.z - nUnit.z * uUnit.y;
+    const orthoVy = nUnit.z * uUnit.x - nUnit.x * uUnit.z;
+    const orthoVz = nUnit.x * uUnit.y - nUnit.y * uUnit.x;
+
+    // Apply exponential smoothing
+    let smoothedU = { ...uUnit };
+    let smoothedN = { ...nUnit };
+    let smoothedC = { ...center };
+
+    if (handKey !== null && this.options.directionSmoothingAlpha < 1.0) {
+      const prev = this._smoothedDirections.get(handKey);
+      if (prev) {
+        const alpha = this.options.directionSmoothingAlpha;
+        const inv = 1 - alpha;
+
+        const ux = prev.u.x * inv + uUnit.x * alpha;
+        const uy = prev.u.y * inv + uUnit.y * alpha;
+        const uz = prev.u.z * inv + uUnit.z * alpha;
+        const suLen = Math.hypot(ux, uy, uz) || 1;
+        smoothedU = { x: ux / suLen, y: uy / suLen, z: uz / suLen };
+
+        const nx = prev.n.x * inv + nUnit.x * alpha;
+        const ny = prev.n.y * inv + nUnit.y * alpha;
+        const nz = prev.n.z * inv + nUnit.z * alpha;
+        const snLen = Math.hypot(nx, ny, nz) || 1;
+        smoothedN = { x: nx / snLen, y: ny / snLen, z: nz / snLen };
+
+        smoothedC = {
+          x: prev.c.x * inv + center.x * alpha,
+          y: prev.c.y * inv + center.y * alpha,
+          z: prev.c.z * inv + center.z * alpha,
+        };
+      }
+      this._smoothedDirections.set(handKey, { u: smoothedU, n: smoothedN, c: smoothedC });
+    }
+
+    // Determine primary pointing direction
+    let pointingDirection = 'Up';
+    const absUx = Math.abs(smoothedU.x);
+    const absUy = Math.abs(smoothedU.y);
+    const absUz = Math.abs(smoothedU.z);
+
+    if (absUy >= absUx && absUy >= absUz) {
+      pointingDirection = smoothedU.y >= 0 ? 'Up' : 'Down';
+    } else if (absUx >= absUy && absUx >= absUz) {
+      pointingDirection = smoothedU.x >= 0 ? 'Right' : 'Left';
+    } else {
+      pointingDirection = smoothedU.z >= 0 ? 'Towards Camera' : 'Away from Camera';
+    }
+
+    // Determine primary facing direction
+    let facing = 'Facing Camera';
+    const absNx = Math.abs(smoothedN.x);
+    const absNy = Math.abs(smoothedN.y);
+    const absNz = Math.abs(smoothedN.z);
+
+    if (absNz >= absNx && absNz >= absNy) {
+      facing = smoothedN.z >= 0 ? 'Facing Camera' : 'Facing Away';
+    } else if (absNx >= absNy && absNx >= absNz) {
+      facing = smoothedN.x >= 0 ? 'Facing Right' : 'Facing Left';
+    } else {
+      facing = smoothedN.y >= 0 ? 'Facing Up' : 'Facing Down';
+    }
+
+    // Euler angles (pitch, yaw, roll)
+    const pitch = Math.round(Math.asin(Math.max(-1, Math.min(1, smoothedU.y))) * (180 / Math.PI));
+    const yaw = Math.round(Math.atan2(smoothedU.x, smoothedU.z) * (180 / Math.PI));
+    const roll = Math.round(Math.atan2(smoothedN.x, smoothedN.y) * (180 / Math.PI));
+
+    return {
+      pointing: {
+        x: Math.round(smoothedU.x * 1000) / 1000,
+        y: Math.round(smoothedU.y * 1000) / 1000,
+        z: Math.round(smoothedU.z * 1000) / 1000,
+        direction: pointingDirection,
+      },
+      normal: {
+        x: Math.round(smoothedN.x * 1000) / 1000,
+        y: Math.round(smoothedN.y * 1000) / 1000,
+        z: Math.round(smoothedN.z * 1000) / 1000,
+        facing,
+      },
+      lateral: {
+        x: Math.round(orthoVx * 1000) / 1000,
+        y: Math.round(orthoVy * 1000) / 1000,
+        z: Math.round(orthoVz * 1000) / 1000,
+      },
+      center: {
+        x: Math.round(smoothedC.x * 1000) / 1000,
+        y: Math.round(smoothedC.y * 1000) / 1000,
+        z: Math.round(smoothedC.z * 1000) / 1000,
+      },
+      euler: { pitch, yaw, roll },
+      pointingDirection,
+      facing,
+    };
+  }
+
+  /**
    * Start webcam streaming and automatic detection loop.
    * @param {Object} [config]
    * @param {HTMLVideoElement} [config.videoElement] Optional video element to use. Created automatically if omitted.
@@ -385,6 +615,7 @@ export class HandDetector {
 
     this._smoothedDistances.clear();
     this._smoothedHeights.clear();
+    this._smoothedDirections.clear();
   }
 
   /**
@@ -424,7 +655,7 @@ export class HandDetector {
 
   /**
    * Transforms raw MediaPipe results into a clean, developer-friendly structure
-   * including distance and height estimation in the camera stream.
+   * including palm direction, facing orientation, distance, and height estimation.
    * @private
    */
   _formatResult(rawResult, sourceElement = null) {
@@ -444,14 +675,29 @@ export class HandDetector {
         handedness || index
       );
 
+      const worldLandmarks = rawResult.worldLandmarks?.[index] || [];
+      const palm = this.estimatePalmDirection(
+        landmarks,
+        worldLandmarks,
+        handedness,
+        handedness || index
+      );
+
+      const palmLandmarks = PALM_LANDMARK_INDICES.map((lmIdx) => ({
+        index: lmIdx,
+        ...(landmarks[lmIdx] || { x: 0, y: 0, z: 0 }),
+      }));
+
       return {
         index,
         handedness,
         score: handednessCategory?.score ?? 0,
         distance, // { meters, centimeters, rawMeters, normalized }
         height: heightData, // { y, yNormalized, meters, centimeters, sizeNormalized, sizePixels }
+        palm, // { pointing, normal, lateral, center, euler, pointingDirection, facing }
+        palmLandmarks, // Only the 6 palm landmarks (WRIST, THUMB_CMC, INDEX_MCP, MIDDLE_MCP, RING_MCP, PINKY_MCP)
         landmarks, // Normalized coords: x, y, z
-        worldLandmarks: rawResult.worldLandmarks?.[index] || [], // Metric 3D coords in meters
+        worldLandmarks, // Metric 3D coords in meters
       };
     });
 
@@ -470,6 +716,7 @@ export class HandDetector {
     this._resultCallbacks.clear();
     this._smoothedDistances.clear();
     this._smoothedHeights.clear();
+    this._smoothedDirections.clear();
     if (this.landmarker) {
       this.landmarker.close();
       this.landmarker = null;

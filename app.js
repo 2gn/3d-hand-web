@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { HAND_CONNECTIONS } from './handDetector.js';
+import { PALM_LANDMARK_INDICES } from './handDetector.js';
 
 /**
- * Three.js 3D Hand Visualization Application.
- * Encapsulates the entire Three.js scene, camera, renderer, controls,
- * world initialization, animation loop, and 3D hand landmarks tracking.
+ * Three.js 3D Hand/Palm Visualization Application.
+ * Encapsulates the Three.js scene, camera, renderer, controls,
+ * world initialization, animation loop, and 3D palm direction tracking.
  */
 export class App {
   /**
@@ -31,7 +31,7 @@ export class App {
     this._animationFrameId = null;
     this.isRunning = false;
 
-    // Hand styling colors: [Left: sky blue, Right: purple]
+    // Palm styling colors: [Left: sky blue, Right: purple]
     this.handColors = [0x38bdf8, 0xa855f7];
 
     this._onResize = this._onResize.bind(this);
@@ -110,7 +110,7 @@ export class App {
   }
 
   /**
-   * Initialize the 3D world: lighting, environment, grid, and hand meshes.
+   * Initialize the 3D world: lighting, environment, grid, and palm meshes.
    * Separated from the core renderer setup.
    */
   initWorld() {
@@ -128,60 +128,112 @@ export class App {
     this.gridHelper = new THREE.GridHelper(10, 10, 0x4f46e5, 0x2e2e38);
     this.scene.add(this.gridHelper);
 
-    // Instantiate 3D hand skeletons (supports up to 2 hands)
-    this.handMeshes = this.handColors.map((color) => this._createHandMeshGroup(color));
+    // Instantiate 3D palm meshes & direction indicators (supports up to 2 hands)
+    this.handMeshes = this.handColors.map((color) => this._createPalmMeshGroup(color));
   }
 
   /**
-   * Create a 3D hand mesh group containing 21 joint spheres and bone lines.
+   * Create a 3D palm mesh group containing palm joints, palm surface,
+   * pointing direction arrow, and normal facing arrow.
    * @param {number} color Hex color code
-   * @returns {{ group: THREE.Group, joints: THREE.Mesh[], bones: THREE.Line[] }}
+   * @returns {Object}
    * @private
    */
-  _createHandMeshGroup(color) {
+  _createPalmMeshGroup(color) {
     const group = new THREE.Group();
     group.visible = false;
 
-    // Joint spheres (21 landmarks)
-    const sphereGeo = new THREE.SphereGeometry(0.025, 16, 16);
+    // Palm landmark joint spheres (6 palm anchors)
+    const sphereGeo = new THREE.SphereGeometry(0.022, 16, 16);
     const sphereMat = new THREE.MeshStandardMaterial({
       color,
       roughness: 0.3,
       metalness: 0.4,
     });
 
-    const joints = [];
-    for (let i = 0; i < 21; i++) {
+    const palmJoints = PALM_LANDMARK_INDICES.map(() => {
       const joint = new THREE.Mesh(sphereGeo, sphereMat);
       joint.castShadow = true;
       group.add(joint);
-      joints.push(joint);
-    }
+      return joint;
+    });
 
-    // Bones / skeleton connection lines
-    const boneMat = new THREE.LineBasicMaterial({
+    // Center anchor sphere
+    const centerGeo = new THREE.SphereGeometry(0.032, 16, 16);
+    const centerMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.2,
+      metalness: 0.8,
+      emissive: color,
+      emissiveIntensity: 0.5,
+    });
+    const centerJoint = new THREE.Mesh(centerGeo, centerMat);
+    group.add(centerJoint);
+
+    // Palm perimeter outline
+    const perimeterMat = new THREE.LineBasicMaterial({
       color,
-      linewidth: 2,
+      linewidth: 3,
       transparent: true,
-      opacity: 0.8,
+      opacity: 0.9,
     });
+    const perimeterGeom = new THREE.BufferGeometry();
+    const perimeterPositions = new Float32Array(7 * 3); // 6 vertices + loop back to start
+    perimeterGeom.setAttribute('position', new THREE.BufferAttribute(perimeterPositions, 3));
+    const perimeterLine = new THREE.Line(perimeterGeom, perimeterMat);
+    group.add(perimeterLine);
 
-    const bones = HAND_CONNECTIONS.map(() => {
-      const geom = new THREE.BufferGeometry();
-      const positions = new Float32Array(6);
-      geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      const line = new THREE.Line(geom, boneMat);
-      group.add(line);
-      return line;
+    // Semi-transparent palm plane/face mesh (triangle fan from center to 6 boundary edges)
+    const palmMeshGeom = new THREE.BufferGeometry();
+    const meshPositions = new Float32Array(18 * 3); // 6 triangles * 3 vertices * 3 coords
+    palmMeshGeom.setAttribute('position', new THREE.BufferAttribute(meshPositions, 3));
+    const palmMeshMat = new THREE.MeshStandardMaterial({
+      color,
+      roughness: 0.3,
+      metalness: 0.2,
+      transparent: true,
+      opacity: 0.35,
+      side: THREE.DoubleSide,
     });
+    const palmMesh = new THREE.Mesh(palmMeshGeom, palmMeshMat);
+    group.add(palmMesh);
+
+    // Primary pointing direction arrow (wrist to knuckles direction)
+    const pointingArrow = new THREE.ArrowHelper(
+      new THREE.Vector3(0, 1, 0),
+      new THREE.Vector3(0, 0, 0),
+      0.55,
+      0x06b6d4, // Vibrant Cyan
+      0.13,
+      0.08
+    );
+    group.add(pointingArrow);
+
+    // Palm normal arrow (facing direction perpendicular to palm surface)
+    const normalArrow = new THREE.ArrowHelper(
+      new THREE.Vector3(0, 0, 1),
+      new THREE.Vector3(0, 0, 0),
+      0.4,
+      0xf43f5e, // Vibrant Rose
+      0.10,
+      0.06
+    );
+    group.add(normalArrow);
 
     this.scene.add(group);
-    return { group, joints, bones };
+    return {
+      group,
+      palmJoints,
+      centerJoint,
+      perimeterLine,
+      palmMesh,
+      pointingArrow,
+      normalArrow,
+    };
   }
 
   /**
-   * Update 3D hand skeletons using detection results from HandDetector.
-   * Applies 3D metric landmarks and camera distance along the Z-axis.
+   * Update 3D palms and direction arrows using detection results from HandDetector.
    * @param {Object} detectionResult Result from HandDetector
    */
   updateHands(detectionResult) {
@@ -191,7 +243,7 @@ export class App {
       const meshGroup = this.handMeshes[i];
       const hand = hands[i];
 
-      if (!hand) {
+      if (!hand || !hand.palm) {
         meshGroup.group.visible = false;
         continue;
       }
@@ -206,27 +258,71 @@ export class App {
       const zDepth = -(hand.distance.meters - 0.5) * 3.0;
       // Map physical vertical elevation from camera (in meters) to Three.js scene height
       const yElevation = 1.0 + (hand.height?.meters || 0) * 2.5;
-      const baseOffset = new THREE.Vector3(i === 0 ? -0.4 : 0.4, yElevation, zDepth);
+      const xOffset = hands.length === 1 ? 0 : (i === 0 ? -0.4 : 0.4);
+      const baseOffset = new THREE.Vector3(xOffset, yElevation, zDepth);
 
-      // Update joint positions
-      landmarks.forEach((lm, index) => {
-        meshGroup.joints[index].position.set(
+      // Compute 3D positions for the 6 palm landmarks
+      const palm3DPositions = PALM_LANDMARK_INDICES.map((lmIdx) => {
+        const lm = landmarks[lmIdx];
+        return new THREE.Vector3(
           -lm.x * scale + baseOffset.x,
           -lm.y * scale + baseOffset.y,
           -lm.z * scale + baseOffset.z
         );
       });
 
-      // Update bone lines
-      HAND_CONNECTIONS.forEach((conn, index) => {
-        const p1 = meshGroup.joints[conn.start].position;
-        const p2 = meshGroup.joints[conn.end].position;
-
-        const posAttr = meshGroup.bones[index].geometry.attributes.position;
-        posAttr.setXYZ(0, p1.x, p1.y, p1.z);
-        posAttr.setXYZ(1, p2.x, p2.y, p2.z);
-        posAttr.needsUpdate = true;
+      // Update the 6 joint spheres
+      palm3DPositions.forEach((pos, idx) => {
+        meshGroup.palmJoints[idx].position.copy(pos);
       });
+
+      // Compute palm centroid in Three.js world coordinates
+      const centerPos = new THREE.Vector3(0, 0, 0);
+      palm3DPositions.forEach((pos) => centerPos.add(pos));
+      centerPos.divideScalar(palm3DPositions.length);
+      meshGroup.centerJoint.position.copy(centerPos);
+
+      // Update perimeter line (7 points: 0,1,2,3,4,5, and back to 0)
+      const perimAttr = meshGroup.perimeterLine.geometry.attributes.position;
+      for (let k = 0; k < 6; k++) {
+        perimAttr.setXYZ(k, palm3DPositions[k].x, palm3DPositions[k].y, palm3DPositions[k].z);
+      }
+      perimAttr.setXYZ(6, palm3DPositions[0].x, palm3DPositions[0].y, palm3DPositions[0].z);
+      perimAttr.needsUpdate = true;
+
+      // Update palm surface triangles (6 triangles from centerPos to each edge)
+      const meshAttr = meshGroup.palmMesh.geometry.attributes.position;
+      let vertexIdx = 0;
+      for (let k = 0; k < 6; k++) {
+        const nextK = (k + 1) % 6;
+        // Vertex 1: Center
+        meshAttr.setXYZ(vertexIdx++, centerPos.x, centerPos.y, centerPos.z);
+        // Vertex 2: P_k
+        meshAttr.setXYZ(vertexIdx++, palm3DPositions[k].x, palm3DPositions[k].y, palm3DPositions[k].z);
+        // Vertex 3: P_next
+        meshAttr.setXYZ(vertexIdx++, palm3DPositions[nextK].x, palm3DPositions[nextK].y, palm3DPositions[nextK].z);
+      }
+      meshAttr.needsUpdate = true;
+      meshGroup.palmMesh.geometry.computeVertexNormals();
+
+      // Update direction arrows
+      const pointingDir = new THREE.Vector3(
+        hand.palm.pointing.x,
+        hand.palm.pointing.y,
+        hand.palm.pointing.z
+      ).normalize();
+
+      const normalDir = new THREE.Vector3(
+        hand.palm.normal.x,
+        hand.palm.normal.y,
+        hand.palm.normal.z
+      ).normalize();
+
+      meshGroup.pointingArrow.position.copy(centerPos);
+      meshGroup.pointingArrow.setDirection(pointingDir);
+
+      meshGroup.normalArrow.position.copy(centerPos);
+      meshGroup.normalArrow.setDirection(normalDir);
     }
   }
 

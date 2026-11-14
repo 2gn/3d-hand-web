@@ -7,23 +7,23 @@ const app = new App(container);
 
 // UI Elements
 const toggleBtn = document.getElementById('toggle-camera-btn');
-const statusText = document.getElementById('status-text');
+const detectionFps = document.getElementById('detection-fps');
 const webcamPreview = document.getElementById('webcam-preview');
 
 // Initialize HandDetector
-const handDetector = new HandDetector();
+const handDetector = new HandDetector({ numHands: 1 });
+
+let frameCount = 0;
+let lastFpsTime = performance.now();
 
 async function init() {
   try {
-    statusText.textContent = 'Status: Loading MediaPipe model...';
     await handDetector.initialize();
-
     toggleBtn.disabled = false;
     toggleBtn.textContent = 'Start Camera';
-    statusText.textContent = 'Status: Ready (Click Start Camera)';
   } catch (err) {
     console.error('Failed to initialize HandDetector:', err);
-    statusText.textContent = 'Status: Initialization failed (see console)';
+    toggleBtn.textContent = 'Init Failed';
   }
 }
 
@@ -36,30 +36,31 @@ toggleBtn.addEventListener('click', async () => {
     webcamPreview.style.display = 'none';
     toggleBtn.textContent = 'Start Camera';
     toggleBtn.classList.remove('active');
-    statusText.textContent = 'Status: Camera stopped';
+    detectionFps.textContent = 'FPS: --';
+    frameCount = 0;
     app.clearHands();
   } else {
     try {
       toggleBtn.disabled = true;
       toggleBtn.textContent = 'Starting Camera...';
       webcamPreview.style.display = 'block';
+      frameCount = 0;
+      lastFpsTime = performance.now();
 
       await handDetector.startWebcam({
         videoElement: webcamPreview,
         onResults: (result) => {
           app.updateHands(result);
-          if (result.hasHands) {
-            const summary = result.hands
-              .map(
-                (h) => {
-                  const ySign = h.height.centimeters >= 0 ? '+' : '';
-                  return `${h.handedness} (${Math.round(h.score * 100)}%, dist: ${h.distance.centimeters}cm, y: ${ySign}${h.height.centimeters}cm)`;
-                }
-              )
-              .join(', ');
-            statusText.textContent = `Status: Tracking ${result.hands.length} hand(s) - ${summary}`;
-          } else {
-            statusText.textContent = 'Status: Tracking (No hands detected)';
+
+          // Calculate detection FPS
+          frameCount++;
+          const now = performance.now();
+          const elapsed = now - lastFpsTime;
+          if (elapsed >= 500) {
+            const currentFps = Math.round((frameCount * 1000) / elapsed);
+            detectionFps.textContent = `FPS: ${currentFps}`;
+            frameCount = 0;
+            lastFpsTime = now;
           }
         },
       });
@@ -72,7 +73,7 @@ toggleBtn.addEventListener('click', async () => {
       toggleBtn.disabled = false;
       toggleBtn.textContent = 'Start Camera';
       webcamPreview.style.display = 'none';
-      statusText.textContent = `Error: ${err.message || 'Could not access camera'}`;
+      detectionFps.textContent = 'FPS: --';
     }
   }
 });
