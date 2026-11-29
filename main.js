@@ -41,6 +41,45 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+// Motion Multipliers UI Controls (top right)
+const sliderX = document.getElementById('slider-x');
+const sliderY = document.getElementById('slider-y');
+const sliderZ = document.getElementById('slider-z');
+const valX = document.getElementById('val-x');
+const valY = document.getElementById('val-y');
+const valZ = document.getElementById('val-z');
+const resetMultipliersBtn = document.getElementById('reset-multipliers-btn');
+
+function updateMultiplier(axis, value, syncSlider = false) {
+  const num = parseFloat(value);
+  app.setMovementMultiplier(axis, num);
+
+  if (axis === 'x' && valX) {
+    valX.textContent = `${num.toFixed(1)}x`;
+    if (syncSlider && sliderX) sliderX.value = num;
+  } else if (axis === 'y' && valY) {
+    valY.textContent = `${num.toFixed(1)}x`;
+    if (syncSlider && sliderY) sliderY.value = num;
+  } else if (axis === 'z' && valZ) {
+    valZ.textContent = `${num.toFixed(1)}x`;
+    if (syncSlider && sliderZ) sliderZ.value = num;
+  }
+}
+
+if (sliderX && sliderY && sliderZ) {
+  sliderX.addEventListener('input', (e) => updateMultiplier('x', e.target.value));
+  sliderY.addEventListener('input', (e) => updateMultiplier('y', e.target.value));
+  sliderZ.addEventListener('input', (e) => updateMultiplier('z', e.target.value));
+}
+
+if (resetMultipliersBtn) {
+  resetMultipliersBtn.addEventListener('click', () => {
+    updateMultiplier('x', 1.0, true);
+    updateMultiplier('y', 1.0, true);
+    updateMultiplier('z', 1.0, true);
+  });
+}
+
 // Initialize HandDetector
 const handDetector = new HandDetector({ numHands: 1 });
 

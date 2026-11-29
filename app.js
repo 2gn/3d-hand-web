@@ -48,6 +48,13 @@ export class App {
     // Palm styling colors: [Left: sky blue, Right: purple]
     this.handColors = [0x38bdf8, 0xa855f7];
 
+    // Hand movement sensitivity multipliers
+    this.multipliers = {
+      x: 1.0,
+      y: 1.0,
+      z: 1.0,
+    };
+
     this._onResize = this._onResize.bind(this);
 
     this.init();
@@ -272,11 +279,24 @@ export class App {
       const landmarks = hand.worldLandmarks?.length === 21 ? hand.worldLandmarks : hand.landmarks;
       const scale = 10;
 
-      // Map distance from camera (in meters) to Three.js scene depth
-      const zDepth = -(hand.distance.meters - 0.5) * 3.0;
-      // Map physical vertical elevation from camera (in meters) to Three.js scene height
-      const yElevation = 1.0 + (hand.height?.meters || 0) * 2.5;
-      const xOffset = hands.length === 1 ? 0 : (i === 0 ? -0.4 : 0.4);
+      // Horizontal motion across camera stream (normalized 0..1, mirrored)
+      let deltaX = 0;
+      if (hand.landmarks && hand.landmarks.length >= 10) {
+        const palmX = (hand.landmarks[0].x + hand.landmarks[9].x) * 0.5;
+        // Mirrored webcam: when moving hand to user's right, raw palmX decreases towards 0
+        deltaX = (0.5 - palmX) * 2.0;
+      }
+      const xAnchor = hands.length === 1 ? 0 : (i === 0 ? -0.4 : 0.4);
+      const xOffset = xAnchor + deltaX * 1.8 * this.multipliers.x;
+
+      // Vertical elevation relative to camera center (in meters)
+      const deltaY = hand.height?.meters || 0;
+      const yElevation = 1.0 + deltaY * 2.5 * this.multipliers.y;
+
+      // Depth distance relative to 0.5m baseline (in meters)
+      const deltaZ = -(hand.distance?.meters ? hand.distance.meters - 0.5 : 0);
+      const zDepth = deltaZ * 3.0 * this.multipliers.z;
+
       const baseOffset = new THREE.Vector3(xOffset, yElevation, zDepth);
 
       // Compute 3D target positions for all 21 landmarks
@@ -419,6 +439,27 @@ export class App {
   onCubeState(callback) {
     this._cubeStateCallbacks.add(callback);
     return () => this._cubeStateCallbacks.delete(callback);
+  }
+
+  /**
+   * Set motion multiplier for a specific axis ('x' | 'y' | 'z').
+   * @param {'x'|'y'|'z'} axis
+   * @param {number} value
+   */
+  setMovementMultiplier(axis, value) {
+    if (axis in this.multipliers) {
+      this.multipliers[axis] = Math.max(0.1, Math.min(10.0, parseFloat(value) || 1.0));
+    }
+  }
+
+  /**
+   * Set multiple movement multipliers.
+   * @param {{x?: number, y?: number, z?: number}} multipliers
+   */
+  setMovementMultipliers(multipliers = {}) {
+    if (multipliers.x !== undefined) this.setMovementMultiplier('x', multipliers.x);
+    if (multipliers.y !== undefined) this.setMovementMultiplier('y', multipliers.y);
+    if (multipliers.z !== undefined) this.setMovementMultiplier('z', multipliers.z);
   }
 
   /**
