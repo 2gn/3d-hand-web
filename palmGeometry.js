@@ -88,6 +88,18 @@ export const HAND_CONNECTIONS = Object.freeze([
 
 /**
  * Estimate the hand's distance from the camera in real-world metric units.
+ * Uses the 2D projected pixel distance between wrist (0) and middle finger MCP (9),
+ * and compensates for foreshortening when the hand is tilted (pitch/yaw) using 3D worldLandmarks.
+ *
+ * @param {Array<Object>} landmarks 21 normalized landmarks (x, y, z in [0, 1])
+ * @param {number} [aspectRatio=16/9] Camera video aspect ratio (width / height)
+ * @param {number} [cameraFov=60] Vertical camera field-of-view in degrees
+ * @param {number} [palmReferenceSize=0.10] Physical palm span in meters (distance between wrist & middle MCP)
+ * @param {number} [distanceAlpha=0.35] Exponential smoothing factor (0-1)
+ * @param {Map} [smoothedDistances=null] Map holding previous smoothed distance per hand
+ * @param {string|number} [handKey=null] Key identifying the hand
+ * @param {Array<Object>} [worldLandmarks=null] 21 3D world landmarks in real-world metric units (meters)
+ * @returns {Object}
  */
 export function estimateDistance(
   landmarks,
@@ -96,23 +108,77 @@ export function estimateDistance(
   palmReferenceSize = 0.10,
   distanceAlpha = 0.35,
   smoothedDistances = null,
-  handKey = null
+  handKey = null,
+  worldLandmarks = null
 ) {
   if (!landmarks || landmarks.length <= HAND_LANDMARKS.MIDDLE_FINGER_MCP) {
-    return { meters: 0, centimeters: 0, rawMeters: 0, normalized: 0 };
+    return { meters: 0, centimeters: 0, rawMeters: 0, normalized: 0, cosTheta: 1.0, tiltCompensation: 1.0 };
   }
 
   const wrist = landmarks[HAND_LANDMARKS.WRIST];
   const middleMcp = landmarks[HAND_LANDMARKS.MIDDLE_FINGER_MCP];
 
+  // 2D projected distance between wrist (0) and middle MCP (9), corrected for aspect ratio
   const dx = (middleMcp.x - wrist.x) * aspectRatio;
   const dy = middleMcp.y - wrist.y;
-  const palmSpanNorm = Math.sqrt(dx * dx + dy * dy);
+  let palmSpanNorm = Math.sqrt(dx * dx + dy * dy);
 
   if (palmSpanNorm < 0.001) {
-    return { meters: 0, centimeters: 0, rawMeters: 0, normalized: 0 };
+    return { meters: 0, centimeters: 0, rawMeters: 0, normalized: 0, cosTheta: 1.0, tiltCompensation: 1.0 };
   }
 
+  // -------------------------------------------------------------
+  // Foreshortening / Tilt Compensation using 3D worldLandmarks
+  // -------------------------------------------------------------
+  let cosTheta = 1.0;
+  let tiltCorrection = 1.0;
+
+  if (worldLandmarks && worldLandmarks.length >= 18) {
+    const wWrist = worldLandmarks[HAND_LANDMARKS.WRIST];
+    const wMiddle = worldLandmarks[HAND_LANDMARKS.MIDDLE_FINGER_MCP];
+    const wIndex = worldLandmarks[HAND_LANDMARKS.INDEX_FINGER_MCP];
+    const wPinky = worldLandmarks[HAND_LANDMARKS.PINKY_MCP];
+
+    if (wWrist && wMiddle && wIndex && wPinky) {
+      // 1. Exact foreshortening factor of the 0-9 line segment in 3D:
+      // Vector from wrist (0) to middle MCP (9)
+      const wdx = wMiddle.x - wWrist.x;
+      const wdy = wMiddle.y - wWrist.y;
+      const wdz = wMiddle.z - wWrist.z;
+      const wLen3D = Math.hypot(wdx, wdy, wdz);
+      const wLen2D = Math.hypot(wdx, wdy);
+
+      // Line foreshortening ratio: projected length / true length (<= 1.0)
+      const lineForeshortening = wLen3D > 0.001 ? wLen2D / wLen3D : 1.0;
+
+      // 2. Palm normal vector from triangle (0 -> 5 and 0 -> 17)
+      const v1x = wIndex.x - wWrist.x;
+      const v1y = wIndex.y - wWrist.y;
+      const v1z = wIndex.z - wWrist.z;
+
+      const v2x = wPinky.x - wWrist.x;
+      const v2y = wPinky.y - wWrist.y;
+      const v2z = wPinky.z - wWrist.z;
+
+      // Cross product v1 x v2 gives palm surface normal
+      const nx = v1y * v2z - v1z * v2y;
+      const ny = v1z * v2x - v1x * v2z;
+      const nz = v1x * v2y - v1y * v2x;
+      const nLen = Math.hypot(nx, ny, nz);
+      cosTheta = nLen > 0.0001 ? Math.abs(nz / nLen) : 1.0;
+
+      // The line foreshortening factor measures how much the 0-9 segment shrinks due to tilt.
+      // Clamp to [0.45, 1.0] to prevent extreme division spikes at steep angles (> 63 degrees).
+      const effectiveForeshortening = Math.min(1.0, Math.max(0.45, lineForeshortening));
+      tiltCorrection = 1.0 / effectiveForeshortening;
+
+      // Correct the 2D observed palm span back to frontal view equivalent
+      palmSpanNorm = palmSpanNorm * tiltCorrection;
+    }
+  }
+
+  // Perspective projection pinhole camera model:
+  // Z = (focalLength_norm * realWorldSpan) / observed_span_norm
   const fovRad = (cameraFov * Math.PI) / 180;
   const fNorm = 1 / (2 * Math.tan(fovRad / 2));
   const rawMeters = (fNorm * palmReferenceSize) / palmSpanNorm;
@@ -133,6 +199,8 @@ export function estimateDistance(
     centimeters: Math.round(smoothedMeters * 100),
     rawMeters: Math.round(rawMeters * 100) / 100,
     normalized: Math.round(normalized * 100) / 100,
+    cosTheta: Math.round(cosTheta * 100) / 100,
+    tiltCompensation: Math.round(tiltCorrection * 100) / 100,
   };
 }
 

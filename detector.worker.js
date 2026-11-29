@@ -102,6 +102,7 @@ self.onmessage = async (e) => {
         const handednessCategory = rawResult.handednesses?.[index]?.[0];
         const handedness = handednessCategory?.categoryName || 'Unknown';
         const handKey = handedness || index;
+        const worldLandmarks = rawResult.worldLandmarks?.[index] || [];
 
         const distance = estimateDistance(
           landmarks,
@@ -110,7 +111,8 @@ self.onmessage = async (e) => {
           palmReferenceSize,
           distanceAlpha,
           smoothedDistances,
-          handKey
+          handKey,
+          worldLandmarks
         );
 
         const heightData = estimateHeight(
@@ -123,7 +125,6 @@ self.onmessage = async (e) => {
           handKey
         );
 
-        const worldLandmarks = rawResult.worldLandmarks?.[index] || [];
         const palm = estimatePalmDirection(
           landmarks,
           worldLandmarks,

@@ -62,6 +62,9 @@ export class App {
       z: 0.0,
     };
 
+    // Flag to flip Z-axis motion and hand direction (without moving camera)
+    this.flipZ = false;
+
     this._onResize = this._onResize.bind(this);
 
     this.init();
@@ -301,17 +304,24 @@ export class App {
       const yElevation = 1.0 + this.offsets.y + deltaY * 2.5 * this.multipliers.y;
 
       // Depth distance relative to 0.5m baseline (in meters)
-      const deltaZ = -(hand.distance?.meters ? hand.distance.meters - 0.5 : 0);
+      let deltaZ = -(hand.distance?.meters ? hand.distance.meters - 0.5 : 0);
+      if (this.flipZ) {
+        deltaZ = -deltaZ;
+      }
       const zDepth = 0.0 + this.offsets.z + deltaZ * 3.0 * this.multipliers.z;
 
       const baseOffset = new THREE.Vector3(xOffset, yElevation, zDepth);
 
       // Compute 3D target positions for all 21 landmarks
+      // When flipZ is enabled: flip hand facing direction along Z so palm points into the scene
       const hand3DPositions = landmarks.map((lm) => {
+        const xLocal = -lm.x * scale;
+        const yLocal = -lm.y * scale;
+        const zLocal = this.flipZ ? lm.z * scale : -lm.z * scale;
         return new THREE.Vector3(
-          -lm.x * scale + baseOffset.x,
-          -lm.y * scale + baseOffset.y,
-          -lm.z * scale + baseOffset.z
+          xLocal + baseOffset.x,
+          yLocal + baseOffset.y,
+          zLocal + baseOffset.z
         );
       });
 
@@ -488,6 +498,14 @@ export class App {
     if (offsets.x !== undefined) this.setHandOffset('x', offsets.x);
     if (offsets.y !== undefined) this.setHandOffset('y', offsets.y);
     if (offsets.z !== undefined) this.setHandOffset('z', offsets.z);
+  }
+
+  /**
+   * Set whether Z-axis motion and hand direction are flipped.
+   * @param {boolean} flip
+   */
+  setFlipZ(flip) {
+    this.flipZ = Boolean(flip);
   }
 
   /**

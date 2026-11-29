@@ -1,5 +1,5 @@
 /**
- * Preset Manager for Hand Movement Multipliers & Position Offsets.
+ * Preset Manager for Hand Movement Multipliers, Position Offsets & Z-Flip.
  * Persists custom presets and active calibration in localStorage.
  */
 const STORAGE_KEY = '3d_hand_multiplier_presets';
@@ -11,30 +11,42 @@ export const DEFAULT_PRESETS = Object.freeze([
     name: 'Default (1.0x, 0m)',
     values: { x: 1.0, y: 1.0, z: 1.0 },
     offsets: { x: 0.0, y: 0.0, z: 0.0 },
+    flipZ: false,
+  },
+  {
+    id: 'firstperson',
+    name: 'First Person (Flipped Z)',
+    values: { x: 1.2, y: 1.2, z: 1.8 },
+    offsets: { x: 0.0, y: -0.2, z: -0.2 },
+    flipZ: true,
   },
   {
     id: 'subtle',
     name: 'Subtle Precision (0.6x)',
     values: { x: 0.6, y: 0.6, z: 0.6 },
     offsets: { x: 0.0, y: 0.0, z: 0.0 },
+    flipZ: false,
   },
   {
     id: 'reach',
     name: 'Wide Reach (2.0x)',
     values: { x: 2.0, y: 2.0, z: 2.0 },
     offsets: { x: 0.0, y: 0.0, z: 0.0 },
+    flipZ: false,
   },
   {
     id: 'lowdesk',
     name: 'Floor / Low Reach',
     values: { x: 1.5, y: 1.6, z: 1.5 },
     offsets: { x: 0.0, y: -0.35, z: 0.2 },
+    flipZ: false,
   },
   {
     id: 'zboost',
     name: 'Z-Depth Boost (3.0x)',
     values: { x: 1.2, y: 1.2, z: 3.0 },
     offsets: { x: 0.0, y: 0.0, z: 0.25 },
+    flipZ: false,
   },
 ]);
 
@@ -55,6 +67,7 @@ export class PresetManager {
         return parsed.map((p) => ({
           ...p,
           offsets: p.offsets || { x: 0.0, y: 0.0, z: 0.0 },
+          flipZ: Boolean(p.flipZ),
         }));
       }
       return [];
@@ -77,7 +90,7 @@ export class PresetManager {
 
   /**
    * Load last active calibration from localStorage.
-   * @returns {{values: {x: number, y: number, z: number}, offsets: {x: number, y: number, z: number}}|null}
+   * @returns {{values: {x: number, y: number, z: number}, offsets: {x: number, y: number, z: number}, flipZ: boolean}|null}
    */
   loadActiveState() {
     try {
@@ -88,12 +101,14 @@ export class PresetManager {
           return {
             values: parsed.values,
             offsets: parsed.offsets || { x: 0.0, y: 0.0, z: 0.0 },
+            flipZ: Boolean(parsed.flipZ),
           };
         } else if (typeof parsed?.x === 'number') {
           // Legacy format migration
           return {
             values: parsed,
             offsets: { x: 0.0, y: 0.0, z: 0.0 },
+            flipZ: false,
           };
         }
       }
@@ -107,14 +122,16 @@ export class PresetManager {
    * Save current active calibration to localStorage.
    * @param {{x: number, y: number, z: number}} values Multipliers
    * @param {{x: number, y: number, z: number}} offsets Baseline offsets
+   * @param {boolean} [flipZ=false]
    */
-  saveActiveState(values, offsets) {
+  saveActiveState(values, offsets, flipZ = false) {
     try {
       localStorage.setItem(
         ACTIVE_KEY,
         JSON.stringify({
           values,
           offsets: offsets || { x: 0.0, y: 0.0, z: 0.0 },
+          flipZ: Boolean(flipZ),
         })
       );
     } catch (e) {
@@ -127,9 +144,10 @@ export class PresetManager {
    * @param {string} name
    * @param {{x: number, y: number, z: number}} values
    * @param {{x: number, y: number, z: number}} offsets
+   * @param {boolean} [flipZ=false]
    * @returns {Object}
    */
-  addPreset(name, values, offsets = { x: 0, y: 0, z: 0 }) {
+  addPreset(name, values, offsets = { x: 0, y: 0, z: 0 }, flipZ = false) {
     const cleanName = (name || '').trim() || `Preset ${this.customPresets.length + 1}`;
     const newPreset = {
       id: 'custom_' + Date.now(),
@@ -144,6 +162,7 @@ export class PresetManager {
         y: Math.round((offsets.y || 0) * 100) / 100,
         z: Math.round((offsets.z || 0) * 100) / 100,
       },
+      flipZ: Boolean(flipZ),
     };
     this.customPresets.push(newPreset);
     this.saveCustomPresets();
@@ -176,24 +195,32 @@ export class PresetManager {
    * Check if current calibration matches any existing preset.
    * @param {{x: number, y: number, z: number}} values
    * @param {{x: number, y: number, z: number}} [offsets]
+   * @param {boolean} [flipZ]
    * @returns {string|null} ID of matching preset or null
    */
-  findMatchingPresetId(values, offsets = null) {
+  findMatchingPresetId(values, offsets = null, flipZ = null) {
     const match = (p) => {
       const matchValues =
         Math.abs(p.values.x - values.x) < 0.05 &&
         Math.abs(p.values.y - values.y) < 0.05 &&
         Math.abs(p.values.z - values.z) < 0.05;
 
-      if (!offsets) return matchValues;
+      if (!matchValues) return false;
 
-      const pOffsets = p.offsets || { x: 0, y: 0, z: 0 };
-      const matchOffsets =
-        Math.abs(pOffsets.x - offsets.x) < 0.05 &&
-        Math.abs(pOffsets.y - offsets.y) < 0.05 &&
-        Math.abs(pOffsets.z - offsets.z) < 0.05;
+      if (offsets) {
+        const pOffsets = p.offsets || { x: 0, y: 0, z: 0 };
+        const matchOffsets =
+          Math.abs(pOffsets.x - offsets.x) < 0.05 &&
+          Math.abs(pOffsets.y - offsets.y) < 0.05 &&
+          Math.abs(pOffsets.z - offsets.z) < 0.05;
+        if (!matchOffsets) return false;
+      }
 
-      return matchValues && matchOffsets;
+      if (flipZ !== null) {
+        if (Boolean(p.flipZ) !== Boolean(flipZ)) return false;
+      }
+
+      return true;
     };
 
     const foundDefault = DEFAULT_PRESETS.find(match);

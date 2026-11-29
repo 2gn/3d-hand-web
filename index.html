@@ -287,6 +287,53 @@
       .axis-slider.offset-slider:hover {
         background: #3f3f46;
       }
+      .checkbox-row {
+        display: flex;
+        align-items: center;
+        margin-top: 4px;
+        padding-top: 6px;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .checkbox-label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+        font-weight: 600;
+        color: #d4d4d8;
+        cursor: pointer;
+        user-select: none;
+      }
+      .custom-checkbox {
+        appearance: none;
+        -webkit-appearance: none;
+        width: 14px;
+        height: 14px;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        border-radius: 3px;
+        background: #27272a;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: all 0.15s ease;
+        margin: 0;
+        vertical-align: middle;
+      }
+      .custom-checkbox:checked {
+        background: #38bdf8;
+        border-color: #38bdf8;
+      }
+      .custom-checkbox:checked::before {
+        content: "✓";
+        font-size: 10px;
+        color: #18181b;
+        font-weight: 900;
+        line-height: 1;
+      }
+      .custom-checkbox:hover {
+        border-color: #38bdf8;
+      }
       #hint-overlay {
         position: absolute;
         bottom: 16px;
@@ -355,6 +402,13 @@
           <span class="axis-label axis-z">Z</span>
           <input type="range" id="offset-slider-z" class="axis-slider offset-slider" min="-2.0" max="2.0" step="0.05" value="0.0" />
           <span id="offset-val-z" class="axis-val">+0.0m</span>
+        </div>
+
+        <div class="checkbox-row">
+          <label class="checkbox-label" for="flip-z-checkbox">
+            <input type="checkbox" id="flip-z-checkbox" class="custom-checkbox" />
+            <span>Flip Z-Axis & Hand Direction</span>
+          </label>
         </div>
 
         <div class="preset-row">
