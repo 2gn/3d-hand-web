@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>3D Palm Direction Web</title>
+    <title>3D Hand Web</title>
     <style>
       * {
         box-sizing: border-box;
@@ -63,13 +63,35 @@
       .btn.active:hover {
         background: #b91c1c;
       }
-      .fps-counter {
-        font-size: 13px;
-        font-weight: 600;
+      .fps-group {
+        display: flex;
+        align-items: center;
+        gap: 14px;
         font-family: monospace;
-        color: #10b981;
+        font-size: 13px;
+      }
+      .fps-badge {
+        color: #a1a1aa;
         white-space: nowrap;
-        min-width: 60px;
+      }
+      .fps-val {
+        font-weight: 700;
+      }
+      .fps-render {
+        color: #38bdf8;
+      }
+      .fps-inference {
+        color: #10b981;
+      }
+      .grip-val {
+        color: #94a3b8;
+        transition: color 0.15s ease;
+      }
+      .grip-val.gripped {
+        color: #f43f5e;
+      }
+      .grip-val.open {
+        color: #34d399;
       }
       #webcam-preview {
         position: absolute;
@@ -89,7 +111,11 @@
     <div id="ui-overlay">
       <div class="panel">
         <button id="toggle-camera-btn" class="btn" disabled>Initializing...</button>
-        <span id="detection-fps" class="fps-counter">FPS: --</span>
+        <div class="fps-group">
+          <span class="fps-badge">Render: <span id="render-fps" class="fps-val fps-render">--</span> FPS</span>
+          <span class="fps-badge">Inference: <span id="inference-fps" class="fps-val fps-inference">--</span> FPS</span>
+          <span class="fps-badge">Grip: <span id="grip-status" class="fps-val grip-val">--</span></span>
+        </div>
       </div>
     </div>
     <video id="webcam-preview" autoplay playsinline muted style="display: none;"></video>

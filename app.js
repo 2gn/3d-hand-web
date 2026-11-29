@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { PALM_LANDMARK_INDICES } from './handDetector.js';
+import { HAND_CONNECTIONS, HAND_LANDMARKS } from './handDetector.js';
+import { HandExtrapolator } from './handExtrapolator.js';
 
 /**
  * Three.js 3D Hand/Palm Visualization Application.
@@ -30,6 +31,12 @@ export class App {
     // Animation state
     this._animationFrameId = null;
     this.isRunning = false;
+
+    // Render FPS metrics
+    this.renderFps = 0;
+    this._renderFrameCount = 0;
+    this._lastFpsTime = performance.now();
+    this._fpsCallbacks = new Set();
 
     // Palm styling colors: [Left: sky blue, Right: purple]
     this.handColors = [0x38bdf8, 0xa855f7];
@@ -128,127 +135,105 @@ export class App {
     this.gridHelper = new THREE.GridHelper(10, 10, 0x4f46e5, 0x2e2e38);
     this.scene.add(this.gridHelper);
 
-    // Instantiate 3D palm meshes & direction indicators (supports up to 2 hands)
-    this.handMeshes = this.handColors.map((color) => this._createPalmMeshGroup(color));
+    // Instantiate 3D hand skeletons (supports up to 2 hands)
+    this.handMeshes = this.handColors.map((color) => this._createHandMeshGroup(color));
   }
 
   /**
-   * Create a 3D palm mesh group containing palm joints, palm surface,
-   * pointing direction arrow, and normal facing arrow.
+   * Create a 3D hand mesh group containing 21 joint spheres and bone connection lines.
    * @param {number} color Hex color code
    * @returns {Object}
    * @private
    */
-  _createPalmMeshGroup(color) {
+  _createHandMeshGroup(color) {
     const group = new THREE.Group();
     group.visible = false;
 
-    // Palm landmark joint spheres (6 palm anchors)
-    const sphereGeo = new THREE.SphereGeometry(0.022, 16, 16);
+    // Joint spheres (21 hand landmarks)
+    const sphereGeo = new THREE.SphereGeometry(0.025, 16, 16);
     const sphereMat = new THREE.MeshStandardMaterial({
       color,
       roughness: 0.3,
       metalness: 0.4,
     });
 
-    const palmJoints = PALM_LANDMARK_INDICES.map(() => {
+    const joints = [];
+    for (let i = 0; i < 21; i++) {
       const joint = new THREE.Mesh(sphereGeo, sphereMat);
       joint.castShadow = true;
       group.add(joint);
-      return joint;
-    });
+      joints.push(joint);
+    }
 
-    // Center anchor sphere
-    const centerGeo = new THREE.SphereGeometry(0.032, 16, 16);
-    const centerMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.2,
-      metalness: 0.8,
-      emissive: color,
-      emissiveIntensity: 0.5,
-    });
-    const centerJoint = new THREE.Mesh(centerGeo, centerMat);
-    group.add(centerJoint);
-
-    // Palm perimeter outline
-    const perimeterMat = new THREE.LineBasicMaterial({
+    // Bones / skeleton connection lines (21 connections)
+    const boneMat = new THREE.LineBasicMaterial({
       color,
-      linewidth: 3,
+      linewidth: 2,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.8,
     });
-    const perimeterGeom = new THREE.BufferGeometry();
-    const perimeterPositions = new Float32Array(7 * 3); // 6 vertices + loop back to start
-    perimeterGeom.setAttribute('position', new THREE.BufferAttribute(perimeterPositions, 3));
-    const perimeterLine = new THREE.Line(perimeterGeom, perimeterMat);
-    group.add(perimeterLine);
 
-    // Semi-transparent palm plane/face mesh (triangle fan from center to 6 boundary edges)
-    const palmMeshGeom = new THREE.BufferGeometry();
-    const meshPositions = new Float32Array(18 * 3); // 6 triangles * 3 vertices * 3 coords
-    palmMeshGeom.setAttribute('position', new THREE.BufferAttribute(meshPositions, 3));
-    const palmMeshMat = new THREE.MeshStandardMaterial({
-      color,
-      roughness: 0.3,
-      metalness: 0.2,
-      transparent: true,
-      opacity: 0.35,
-      side: THREE.DoubleSide,
+    const bones = HAND_CONNECTIONS.map(() => {
+      const geom = new THREE.BufferGeometry();
+      const positions = new Float32Array(6); // 2 vertices * 3 coords
+      geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      const line = new THREE.Line(geom, boneMat);
+      group.add(line);
+      return line;
     });
-    const palmMesh = new THREE.Mesh(palmMeshGeom, palmMeshMat);
-    group.add(palmMesh);
 
-    // Primary pointing direction arrow (wrist to knuckles direction)
-    const pointingArrow = new THREE.ArrowHelper(
-      new THREE.Vector3(0, 1, 0),
-      new THREE.Vector3(0, 0, 0),
-      0.55,
-      0x06b6d4, // Vibrant Cyan
-      0.13,
-      0.08
-    );
-    group.add(pointingArrow);
-
-    // Palm normal arrow (facing direction perpendicular to palm surface)
-    const normalArrow = new THREE.ArrowHelper(
-      new THREE.Vector3(0, 0, 1),
-      new THREE.Vector3(0, 0, 0),
-      0.4,
-      0xf43f5e, // Vibrant Rose
-      0.10,
-      0.06
-    );
-    group.add(normalArrow);
+    const extrapolator = new HandExtrapolator({ landmarkCount: 21 });
 
     this.scene.add(group);
     return {
       group,
-      palmJoints,
-      centerJoint,
-      perimeterLine,
-      palmMesh,
-      pointingArrow,
-      normalArrow,
+      joints,
+      bones,
+      extrapolator,
+      baseColor: color,
+      isGripped: false,
     };
   }
 
   /**
-   * Update 3D palms and direction arrows using detection results from HandDetector.
+   * Update 3D hand skeletons using detection results from HandDetector.
+   * Feeds the newest 21 inference landmarks into the damped extrapolator
+   * and updates grip visual cues.
    * @param {Object} detectionResult Result from HandDetector
    */
   updateHands(detectionResult) {
     const hands = detectionResult?.hands || [];
+    const now = performance.now();
 
     for (let i = 0; i < this.handMeshes.length; i++) {
       const meshGroup = this.handMeshes[i];
       const hand = hands[i];
 
-      if (!hand || !hand.palm) {
+      if (!hand || !hand.landmarks || hand.landmarks.length < 21) {
+        meshGroup.extrapolator.reset();
         meshGroup.group.visible = false;
         continue;
       }
 
-      meshGroup.group.visible = true;
+      // 3D Visual feedback when gripped
+      const isGripped = Boolean(hand.grip?.isGripped);
+      if (meshGroup.isGripped !== isGripped) {
+        meshGroup.isGripped = isGripped;
+        const activeColor = isGripped ? 0xf43f5e : meshGroup.baseColor;
+        meshGroup.joints.forEach((joint) => {
+          joint.material.color.setHex(activeColor);
+          if (isGripped) {
+            joint.material.emissive.setHex(0xf43f5e);
+            joint.material.emissiveIntensity = 0.4;
+          } else {
+            joint.material.emissive.setHex(0x000000);
+            joint.material.emissiveIntensity = 0.0;
+          }
+        });
+        meshGroup.bones.forEach((bone) => {
+          bone.material.color.setHex(activeColor);
+        });
+      }
 
       // Use worldLandmarks (metric coordinates in meters), fallback to normalized landmarks
       const landmarks = hand.worldLandmarks?.length === 21 ? hand.worldLandmarks : hand.landmarks;
@@ -261,9 +246,8 @@ export class App {
       const xOffset = hands.length === 1 ? 0 : (i === 0 ? -0.4 : 0.4);
       const baseOffset = new THREE.Vector3(xOffset, yElevation, zDepth);
 
-      // Compute 3D positions for the 6 palm landmarks
-      const palm3DPositions = PALM_LANDMARK_INDICES.map((lmIdx) => {
-        const lm = landmarks[lmIdx];
+      // Compute 3D target positions for all 21 landmarks
+      const hand3DPositions = landmarks.map((lm) => {
         return new THREE.Vector3(
           -lm.x * scale + baseOffset.x,
           -lm.y * scale + baseOffset.y,
@@ -271,58 +255,7 @@ export class App {
         );
       });
 
-      // Update the 6 joint spheres
-      palm3DPositions.forEach((pos, idx) => {
-        meshGroup.palmJoints[idx].position.copy(pos);
-      });
-
-      // Compute palm centroid in Three.js world coordinates
-      const centerPos = new THREE.Vector3(0, 0, 0);
-      palm3DPositions.forEach((pos) => centerPos.add(pos));
-      centerPos.divideScalar(palm3DPositions.length);
-      meshGroup.centerJoint.position.copy(centerPos);
-
-      // Update perimeter line (7 points: 0,1,2,3,4,5, and back to 0)
-      const perimAttr = meshGroup.perimeterLine.geometry.attributes.position;
-      for (let k = 0; k < 6; k++) {
-        perimAttr.setXYZ(k, palm3DPositions[k].x, palm3DPositions[k].y, palm3DPositions[k].z);
-      }
-      perimAttr.setXYZ(6, palm3DPositions[0].x, palm3DPositions[0].y, palm3DPositions[0].z);
-      perimAttr.needsUpdate = true;
-
-      // Update palm surface triangles (6 triangles from centerPos to each edge)
-      const meshAttr = meshGroup.palmMesh.geometry.attributes.position;
-      let vertexIdx = 0;
-      for (let k = 0; k < 6; k++) {
-        const nextK = (k + 1) % 6;
-        // Vertex 1: Center
-        meshAttr.setXYZ(vertexIdx++, centerPos.x, centerPos.y, centerPos.z);
-        // Vertex 2: P_k
-        meshAttr.setXYZ(vertexIdx++, palm3DPositions[k].x, palm3DPositions[k].y, palm3DPositions[k].z);
-        // Vertex 3: P_next
-        meshAttr.setXYZ(vertexIdx++, palm3DPositions[nextK].x, palm3DPositions[nextK].y, palm3DPositions[nextK].z);
-      }
-      meshAttr.needsUpdate = true;
-      meshGroup.palmMesh.geometry.computeVertexNormals();
-
-      // Update direction arrows
-      const pointingDir = new THREE.Vector3(
-        hand.palm.pointing.x,
-        hand.palm.pointing.y,
-        hand.palm.pointing.z
-      ).normalize();
-
-      const normalDir = new THREE.Vector3(
-        hand.palm.normal.x,
-        hand.palm.normal.y,
-        hand.palm.normal.z
-      ).normalize();
-
-      meshGroup.pointingArrow.position.copy(centerPos);
-      meshGroup.pointingArrow.setDirection(pointingDir);
-
-      meshGroup.normalArrow.position.copy(centerPos);
-      meshGroup.normalArrow.setDirection(normalDir);
+      meshGroup.extrapolator.onInference(hand3DPositions, now);
     }
   }
 
@@ -331,18 +264,37 @@ export class App {
    */
   clearHands() {
     this.handMeshes.forEach((meshGroup) => {
+      meshGroup.extrapolator.reset();
       meshGroup.group.visible = false;
+      if (meshGroup.isGripped) {
+        meshGroup.isGripped = false;
+        meshGroup.joints.forEach((joint) => {
+          joint.material.color.setHex(meshGroup.baseColor);
+          joint.material.emissive.setHex(0x000000);
+          joint.material.emissiveIntensity = 0.0;
+        });
+        meshGroup.bones.forEach((bone) => {
+          bone.material.color.setHex(meshGroup.baseColor);
+        });
+      }
     });
   }
 
   /**
    * Frame update logic: updates controls, animations, and dynamic state.
-   * Separated from the rendering pass.
+   * Runs on every Three.js render frame (60+ FPS) to perform damped extrapolation
+   * between the ~30 FPS webcam inference updates for all 21 landmarks and bones.
    * @param {number} deltaTime Time elapsed since previous frame in seconds
    */
   update(deltaTime) {
     if (this.controls) {
       this.controls.update();
+    }
+
+    const now = performance.now();
+    for (let i = 0; i < this.handMeshes.length; i++) {
+      const meshGroup = this.handMeshes[i];
+      meshGroup.extrapolator.update(deltaTime, now, meshGroup, HAND_CONNECTIONS);
     }
   }
 
@@ -365,6 +317,29 @@ export class App {
     const deltaTime = this.clock.getDelta();
     this.update(deltaTime);
     this.render();
+
+    // Track render FPS
+    this._renderFrameCount++;
+    const now = performance.now();
+    const elapsed = now - this._lastFpsTime;
+    if (elapsed >= 500) {
+      this.renderFps = Math.round((this._renderFrameCount * 1000) / elapsed);
+      this._renderFrameCount = 0;
+      this._lastFpsTime = now;
+      for (const cb of this._fpsCallbacks) {
+        cb(this.renderFps);
+      }
+    }
+  }
+
+  /**
+   * Register a callback for render FPS updates.
+   * @param {Function} callback
+   * @returns {Function} Unsubscribe function
+   */
+  onRenderFps(callback) {
+    this._fpsCallbacks.add(callback);
+    return () => this._fpsCallbacks.delete(callback);
   }
 
   /**

@@ -7,14 +7,21 @@ const app = new App(container);
 
 // UI Elements
 const toggleBtn = document.getElementById('toggle-camera-btn');
-const detectionFps = document.getElementById('detection-fps');
+const renderFpsEl = document.getElementById('render-fps');
+const inferenceFpsEl = document.getElementById('inference-fps');
+const gripStatusEl = document.getElementById('grip-status');
 const webcamPreview = document.getElementById('webcam-preview');
+
+// Listen for Three.js render FPS updates
+app.onRenderFps((fps) => {
+  renderFpsEl.textContent = fps;
+});
 
 // Initialize HandDetector
 const handDetector = new HandDetector({ numHands: 1 });
 
-let frameCount = 0;
-let lastFpsTime = performance.now();
+let inferenceFrameCount = 0;
+let lastInferenceFpsTime = performance.now();
 
 async function init() {
   try {
@@ -36,31 +43,44 @@ toggleBtn.addEventListener('click', async () => {
     webcamPreview.style.display = 'none';
     toggleBtn.textContent = 'Start Camera';
     toggleBtn.classList.remove('active');
-    detectionFps.textContent = 'FPS: --';
-    frameCount = 0;
+    inferenceFpsEl.textContent = '--';
+    gripStatusEl.textContent = '--';
+    gripStatusEl.className = 'fps-val grip-val';
+    inferenceFrameCount = 0;
     app.clearHands();
   } else {
     try {
       toggleBtn.disabled = true;
       toggleBtn.textContent = 'Starting Camera...';
       webcamPreview.style.display = 'block';
-      frameCount = 0;
-      lastFpsTime = performance.now();
+      inferenceFrameCount = 0;
+      lastInferenceFpsTime = performance.now();
 
       await handDetector.startWebcam({
         videoElement: webcamPreview,
         onResults: (result) => {
           app.updateHands(result);
 
-          // Calculate detection FPS
-          frameCount++;
+          // Update grip status
+          const hand = result.hands?.[0];
+          if (hand?.grip) {
+            const { isGripped, ratio, state } = hand.grip;
+            gripStatusEl.textContent = `${state} (${ratio.toFixed(2)})`;
+            gripStatusEl.className = `fps-val grip-val ${isGripped ? 'gripped' : 'open'}`;
+          } else {
+            gripStatusEl.textContent = '--';
+            gripStatusEl.className = 'fps-val grip-val';
+          }
+
+          // Calculate background worker inference FPS
+          inferenceFrameCount++;
           const now = performance.now();
-          const elapsed = now - lastFpsTime;
+          const elapsed = now - lastInferenceFpsTime;
           if (elapsed >= 500) {
-            const currentFps = Math.round((frameCount * 1000) / elapsed);
-            detectionFps.textContent = `FPS: ${currentFps}`;
-            frameCount = 0;
-            lastFpsTime = now;
+            const currentFps = Math.round((inferenceFrameCount * 1000) / elapsed);
+            inferenceFpsEl.textContent = currentFps;
+            inferenceFrameCount = 0;
+            lastInferenceFpsTime = now;
           }
         },
       });
@@ -73,7 +93,9 @@ toggleBtn.addEventListener('click', async () => {
       toggleBtn.disabled = false;
       toggleBtn.textContent = 'Start Camera';
       webcamPreview.style.display = 'none';
-      detectionFps.textContent = 'FPS: --';
+      inferenceFpsEl.textContent = '--';
+      gripStatusEl.textContent = '--';
+      gripStatusEl.className = 'fps-val grip-val';
     }
   }
 });
