@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { HAND_CONNECTIONS, HAND_LANDMARKS } from './handDetector.js';
 import { HandExtrapolator } from './handExtrapolator.js';
+import { InteractiveCube } from './interactiveCube.js';
 
 /**
  * Three.js 3D Hand/Palm Visualization Application.
@@ -25,6 +26,8 @@ export class App {
     // World entities
     this.handMeshes = [];
     this.gridHelper = null;
+    this.floor = null;
+    this.cube = null;
     this.ambientLight = null;
     this.directionalLight = null;
 
@@ -37,6 +40,10 @@ export class App {
     this._renderFrameCount = 0;
     this._lastFpsTime = performance.now();
     this._fpsCallbacks = new Set();
+
+    // Cube state listeners
+    this._cubeStateCallbacks = new Set();
+    this._lastCubeState = '';
 
     // Palm styling colors: [Left: sky blue, Right: purple]
     this.handColors = [0x38bdf8, 0xa855f7];
@@ -129,11 +136,37 @@ export class App {
     this.directionalLight = new THREE.DirectionalLight(0xffffff, 1.5);
     this.directionalLight.position.set(5, 10, 7);
     this.directionalLight.castShadow = true;
+    this.directionalLight.shadow.mapSize.width = 1024;
+    this.directionalLight.shadow.mapSize.height = 1024;
+    this.directionalLight.shadow.camera.near = 0.5;
+    this.directionalLight.shadow.camera.far = 25;
+    this.directionalLight.shadow.camera.left = -4;
+    this.directionalLight.shadow.camera.right = 4;
+    this.directionalLight.shadow.camera.top = 4;
+    this.directionalLight.shadow.camera.bottom = -4;
+    this.directionalLight.shadow.bias = -0.0005;
     this.scene.add(this.directionalLight);
 
     // Ground grid helper
     this.gridHelper = new THREE.GridHelper(10, 10, 0x4f46e5, 0x2e2e38);
     this.scene.add(this.gridHelper);
+
+    // Transparent shadow-receiving floor plane
+    const floorGeo = new THREE.PlaneGeometry(12, 12);
+    const floorMat = new THREE.ShadowMaterial({ opacity: 0.35 });
+    this.floor = new THREE.Mesh(floorGeo, floorMat);
+    this.floor.rotation.x = -Math.PI / 2;
+    this.floor.position.y = 0;
+    this.floor.receiveShadow = true;
+    this.scene.add(this.floor);
+
+    // Interactive Cube with gravity and grabbing physics
+    this.cube = new InteractiveCube({
+      scene: this.scene,
+      size: 0.35,
+      spawnPos: new THREE.Vector3(0, 1.2, 0),
+      gravity: -9.8,
+    });
 
     // Instantiate 3D hand skeletons (supports up to 2 hands)
     this.handMeshes = this.handColors.map((color) => this._createHandMeshGroup(color));
@@ -278,12 +311,27 @@ export class App {
         });
       }
     });
+
+    // Release cube if it was held by a cleared hand
+    if (this.cube && this.cube.isGrabbed) {
+      this.cube.release();
+    }
+  }
+
+  /**
+   * Reset the interactive cube to its spawn position.
+   */
+  resetCube() {
+    if (this.cube) {
+      this.cube.reset();
+    }
   }
 
   /**
    * Frame update logic: updates controls, animations, and dynamic state.
    * Runs on every Three.js render frame (60+ FPS) to perform damped extrapolation
-   * between the ~30 FPS webcam inference updates for all 21 landmarks and bones.
+   * between the ~30 FPS webcam inference updates for all 21 landmarks and bones,
+   * and steps the interactive cube physics and grabbing simulation.
    * @param {number} deltaTime Time elapsed since previous frame in seconds
    */
   update(deltaTime) {
@@ -295,6 +343,27 @@ export class App {
     for (let i = 0; i < this.handMeshes.length; i++) {
       const meshGroup = this.handMeshes[i];
       meshGroup.extrapolator.update(deltaTime, now, meshGroup, HAND_CONNECTIONS);
+    }
+
+    // Update cube physics & hand grab/release interactions
+    if (this.cube) {
+      this.cube.update(deltaTime, this.handMeshes);
+
+      // Determine human-readable cube state
+      const state = this.cube.isGrabbed
+        ? 'Grabbed'
+        : this.cube.isHovered
+        ? 'Ready'
+        : this.cube.position.y > this.cube.floorY + this.cube.halfSize + 0.05
+        ? 'In Air'
+        : 'Rest';
+
+      if (state !== this._lastCubeState) {
+        this._lastCubeState = state;
+        for (const cb of this._cubeStateCallbacks) {
+          cb(state);
+        }
+      }
     }
   }
 
@@ -343,6 +412,16 @@ export class App {
   }
 
   /**
+   * Register a callback for cube state updates ('Rest' | 'In Air' | 'Ready' | 'Grabbed').
+   * @param {Function} callback
+   * @returns {Function} Unsubscribe function
+   */
+  onCubeState(callback) {
+    this._cubeStateCallbacks.add(callback);
+    return () => this._cubeStateCallbacks.delete(callback);
+  }
+
+  /**
    * Start or resume the animation loop.
    */
   start() {
@@ -381,6 +460,16 @@ export class App {
   dispose() {
     this.stop();
     window.removeEventListener('resize', this._onResize);
+
+    if (this.cube) {
+      this.cube.dispose();
+    }
+
+    if (this.floor) {
+      this.floor.geometry.dispose();
+      this.floor.material.dispose();
+      this.scene.remove(this.floor);
+    }
 
     if (this.controls) {
       this.controls.dispose();

@@ -93,6 +93,22 @@
       .grip-val.open {
         color: #34d399;
       }
+      .btn-secondary {
+        background: #374151;
+      }
+      .btn-secondary:hover {
+        background: #4b5563;
+      }
+      .cube-val {
+        color: #f59e0b;
+        transition: color 0.15s ease;
+      }
+      .cube-val.grabbed {
+        color: #ec4899;
+      }
+      .cube-val.hovered {
+        color: #fbbf24;
+      }
       #webcam-preview {
         position: absolute;
         bottom: 16px;
@@ -104,6 +120,20 @@
         z-index: 10;
         background: #000;
       }
+      #hint-overlay {
+        position: absolute;
+        bottom: 16px;
+        left: 16px;
+        font-size: 13px;
+        color: #a1a1aa;
+        background: rgba(24, 24, 27, 0.7);
+        backdrop-filter: blur(4px);
+        padding: 6px 10px;
+        border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        pointer-events: none;
+        z-index: 10;
+      }
     </style>
   </head>
   <body>
@@ -111,12 +141,17 @@
     <div id="ui-overlay">
       <div class="panel">
         <button id="toggle-camera-btn" class="btn" disabled>Initializing...</button>
+        <button id="reset-cube-btn" class="btn btn-secondary">Reset Cube</button>
         <div class="fps-group">
           <span class="fps-badge">Render: <span id="render-fps" class="fps-val fps-render">--</span> FPS</span>
           <span class="fps-badge">Inference: <span id="inference-fps" class="fps-val fps-inference">--</span> FPS</span>
           <span class="fps-badge">Grip: <span id="grip-status" class="fps-val grip-val">--</span></span>
+          <span class="fps-badge">Cube: <span id="cube-status" class="fps-val cube-val">Free</span></span>
         </div>
       </div>
+    </div>
+    <div id="hint-overlay">
+      Move your hand close to the cube and make a fist to grab. Open hand to throw / release. (Press 'R' to reset cube)
     </div>
     <video id="webcam-preview" autoplay playsinline muted style="display: none;"></video>
     <script type="module" src="/main.js"></script>

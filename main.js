@@ -7,14 +7,38 @@ const app = new App(container);
 
 // UI Elements
 const toggleBtn = document.getElementById('toggle-camera-btn');
+const resetCubeBtn = document.getElementById('reset-cube-btn');
 const renderFpsEl = document.getElementById('render-fps');
 const inferenceFpsEl = document.getElementById('inference-fps');
 const gripStatusEl = document.getElementById('grip-status');
+const cubeStatusEl = document.getElementById('cube-status');
 const webcamPreview = document.getElementById('webcam-preview');
 
 // Listen for Three.js render FPS updates
 app.onRenderFps((fps) => {
   renderFpsEl.textContent = fps;
+});
+
+// Listen for Interactive Cube state updates
+app.onCubeState((state) => {
+  if (cubeStatusEl) {
+    cubeStatusEl.textContent = state;
+    const modifier = state === 'Grabbed' ? 'grabbed' : state === 'Ready' ? 'hovered' : '';
+    cubeStatusEl.className = `fps-val cube-val ${modifier}`;
+  }
+});
+
+// Reset Cube button and 'R' shortcut
+if (resetCubeBtn) {
+  resetCubeBtn.addEventListener('click', () => {
+    app.resetCube();
+  });
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'r' || e.key === 'R') {
+    app.resetCube();
+  }
 });
 
 // Initialize HandDetector
