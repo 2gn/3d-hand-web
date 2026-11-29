@@ -27,7 +27,7 @@ app.onRenderFps((fps) => {
 app.onCubeState((state) => {
   if (cubeStatusEl) {
     cubeStatusEl.textContent = state;
-    const modifier = state === 'Grabbed' ? 'grabbed' : state === 'Ready' ? 'hovered' : '';
+    const modifier = state.startsWith('Grabbed') ? 'grabbed' : state === 'Ready' ? 'hovered' : '';
     cubeStatusEl.className = `fps-val cube-val ${modifier}`;
   }
 });

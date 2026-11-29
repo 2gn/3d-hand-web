@@ -21,10 +21,14 @@ export class InteractiveCube {
     this.halfSize = this.size / 2;
     this.spawnPos = options.spawnPos?.clone() ?? new THREE.Vector3(0, 1.2, 0);
 
-    // Physics parameters
-    this.gravity = options.gravity ?? -9.8;
-    this.restitution = options.restitution ?? 0.45;
-    this.friction = options.friction ?? 0.88;
+    // Heavy cube configuration
+    this.isHeavy = options.isHeavy ?? true;
+    this.heavyMultiplierY = options.heavyMultiplierY ?? 0.8;
+
+    // Heavy physics parameters
+    this.gravity = options.gravity ?? -12.0;
+    this.restitution = options.restitution ?? 0.22;
+    this.friction = options.friction ?? 0.92;
     this.airDamping = 0.992;
     this.floorY = 0;
     this.grabRadius = options.grabRadius ?? 0.45;
@@ -42,11 +46,11 @@ export class InteractiveCube {
     this._lastGraspPos = new THREE.Vector3(0, 0, 0);
     this._smoothedHandVel = new THREE.Vector3(0, 0, 0);
 
-    // Visual colors
+    // Heavy metallic visual colors
     this.colors = {
-      default: 0xf59e0b,  // Warm amber
-      hovered: 0xfbbf24,  // Glowing gold
-      grabbed: 0xec4899,  // Vibrant pink/magenta
+      default: 0x475569,  // Solid slate / forged steel
+      hovered: 0x38bdf8,  // Vibrant cyan hover glow
+      grabbed: 0xf43f5e,  // Rose grabbed glow
     };
 
     this._createMesh();
@@ -59,12 +63,12 @@ export class InteractiveCube {
   _createMesh() {
     this.group = new THREE.Group();
 
-    // Primary cube body
+    // Primary cube body: dense metallic block
     const geometry = new THREE.BoxGeometry(this.size, this.size, this.size);
     this.material = new THREE.MeshStandardMaterial({
       color: this.colors.default,
-      roughness: 0.25,
-      metalness: 0.3,
+      roughness: 0.28,
+      metalness: 0.75,
       emissive: 0x000000,
       emissiveIntensity: 0.0,
     });

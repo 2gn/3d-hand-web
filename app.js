@@ -242,6 +242,9 @@ export class App {
       extrapolator,
       baseColor: color,
       isGripped: false,
+      _grabBaseY: null,
+      _grabInputY: null,
+      _releaseOffsetY: 0,
     };
   }
 
@@ -299,9 +302,41 @@ export class App {
       const xAnchor = hands.length === 1 ? 0 : (i === 0 ? -0.4 : 0.4);
       const xOffset = xAnchor + this.offsets.x + deltaX * 1.8 * this.multipliers.x;
 
+      // Check if this hand is currently holding the heavy cube
+      const isHoldingCube = Boolean(
+        this.cube &&
+        this.cube.isGrabbed &&
+        (this.cube.grabbedByHand === meshGroup || this.cube.grabbedByHand === null)
+      );
+
       // Vertical elevation relative to camera center (in meters)
       const deltaY = hand.height?.meters || 0;
-      const yElevation = 1.0 + this.offsets.y + deltaY * 2.5 * this.multipliers.y;
+      const rawY = 1.0 + this.offsets.y + deltaY * 2.5 * this.multipliers.y;
+
+      let yElevation = rawY;
+      if (isHoldingCube) {
+        if (meshGroup._grabBaseY === null) {
+          // Initialize grab reference position to avoid any sudden vertical jump
+          meshGroup._grabBaseY = rawY;
+          meshGroup._grabInputY = rawY;
+          meshGroup._releaseOffsetY = 0;
+        }
+        // Heavy cube effect: hand movement along the Y axis is multiplied by 0.8
+        const heavyFactor = this.cube.heavyMultiplierY ?? 0.8;
+        const movementFromGrab = rawY - meshGroup._grabInputY;
+        yElevation = meshGroup._grabBaseY + movementFromGrab * heavyFactor;
+        meshGroup._releaseOffsetY = yElevation - rawY;
+      } else {
+        meshGroup._grabBaseY = null;
+        meshGroup._grabInputY = null;
+        if (meshGroup._releaseOffsetY) {
+          meshGroup._releaseOffsetY *= 0.85;
+          if (Math.abs(meshGroup._releaseOffsetY) < 0.001) {
+            meshGroup._releaseOffsetY = 0;
+          }
+          yElevation = rawY + meshGroup._releaseOffsetY;
+        }
+      }
 
       // Depth distance relative to 0.5m baseline (in meters)
       let deltaZ = -(hand.distance?.meters ? hand.distance.meters - 0.5 : 0);
@@ -336,6 +371,9 @@ export class App {
     this.handMeshes.forEach((meshGroup) => {
       meshGroup.extrapolator.reset();
       meshGroup.group.visible = false;
+      meshGroup._grabBaseY = null;
+      meshGroup._grabInputY = null;
+      meshGroup._releaseOffsetY = 0;
       if (meshGroup.isGripped) {
         meshGroup.isGripped = false;
         meshGroup.joints.forEach((joint) => {
@@ -388,7 +426,7 @@ export class App {
 
       // Determine human-readable cube state
       const state = this.cube.isGrabbed
-        ? 'Grabbed'
+        ? 'Grabbed (Heavy 0.8x Y)'
         : this.cube.isHovered
         ? 'Ready'
         : this.cube.position.y > this.cube.floorY + this.cube.halfSize + 0.05
