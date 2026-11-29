@@ -219,6 +219,74 @@
         width: 36px;
         text-align: right;
       }
+      .preset-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 4px;
+        padding-top: 8px;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .preset-dropdown {
+        flex: 1;
+        background: #27272a;
+        color: #f4f4f5;
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        border-radius: 4px;
+        padding: 4px 6px;
+        font-size: 11px;
+        outline: none;
+        cursor: pointer;
+        transition: border-color 0.15s ease;
+      }
+      .preset-dropdown:focus {
+        border-color: #38bdf8;
+      }
+      .preset-dropdown option,
+      .preset-dropdown optgroup {
+        background: #18181b;
+        color: #f4f4f5;
+      }
+      .btn-preset {
+        background: #3f3f46;
+        color: #f4f4f5;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 4px;
+        padding: 4px 8px;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: all 0.15s ease;
+      }
+      .btn-preset:hover {
+        background: #4f46e5;
+        border-color: #6366f1;
+      }
+      .btn-preset-del {
+        background: #7f1d1d;
+        color: #fca5a5;
+        border-color: #991b1b;
+        padding: 4px 6px;
+      }
+      .btn-preset-del:hover {
+        background: #dc2626;
+        color: #fff;
+      }
+      .section-subtitle {
+        font-size: 10px;
+        font-weight: 700;
+        color: #71717a;
+        letter-spacing: 0.5px;
+        text-transform: uppercase;
+        margin-top: 4px;
+      }
+      .axis-slider.offset-slider {
+        background: #27272a;
+      }
+      .axis-slider.offset-slider:hover {
+        background: #3f3f46;
+      }
       #hint-overlay {
         position: absolute;
         bottom: 16px;
@@ -252,9 +320,10 @@
     <div id="multipliers-overlay">
       <div class="panel multipliers-panel">
         <div class="multipliers-header">
-          <span class="multipliers-title">Hand Multipliers</span>
-          <button id="reset-multipliers-btn" class="btn-icon" title="Reset to 1.0x">↺</button>
+          <span class="multipliers-title">Hand Calibration</span>
+          <button id="reset-multipliers-btn" class="btn-icon" title="Reset all to default">↺</button>
         </div>
+        <div class="section-subtitle">Sensitivity Multipliers</div>
         <div class="slider-row">
           <span class="axis-label axis-x">X</span>
           <input type="range" id="slider-x" class="axis-slider" min="0.2" max="5.0" step="0.1" value="1.0" />
@@ -269,6 +338,32 @@
           <span class="axis-label axis-z">Z</span>
           <input type="range" id="slider-z" class="axis-slider" min="0.2" max="5.0" step="0.1" value="1.0" />
           <span id="val-z" class="axis-val">1.0x</span>
+        </div>
+
+        <div class="section-subtitle">Position Offsets</div>
+        <div class="slider-row">
+          <span class="axis-label axis-x">X</span>
+          <input type="range" id="offset-slider-x" class="axis-slider offset-slider" min="-2.0" max="2.0" step="0.05" value="0.0" />
+          <span id="offset-val-x" class="axis-val">+0.0m</span>
+        </div>
+        <div class="slider-row">
+          <span class="axis-label axis-y">Y</span>
+          <input type="range" id="offset-slider-y" class="axis-slider offset-slider" min="-1.5" max="1.5" step="0.05" value="0.0" />
+          <span id="offset-val-y" class="axis-val">+0.0m</span>
+        </div>
+        <div class="slider-row">
+          <span class="axis-label axis-z">Z</span>
+          <input type="range" id="offset-slider-z" class="axis-slider offset-slider" min="-2.0" max="2.0" step="0.05" value="0.0" />
+          <span id="offset-val-z" class="axis-val">+0.0m</span>
+        </div>
+
+        <div class="preset-row">
+          <select id="preset-select" class="preset-dropdown" title="Select Preset">
+            <optgroup label="Default Presets" id="preset-defaults-group"></optgroup>
+            <optgroup label="Saved Presets" id="preset-custom-group"></optgroup>
+          </select>
+          <button id="save-preset-btn" class="btn-preset" title="Save current values as new preset">+ Save</button>
+          <button id="delete-preset-btn" class="btn-preset btn-preset-del" title="Delete this custom preset" style="display: none;">✕</button>
         </div>
       </div>
     </div>

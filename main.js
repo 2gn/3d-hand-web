@@ -1,9 +1,13 @@
 import { App } from './app.js';
 import { HandDetector } from './handDetector.js';
+import { PresetManager, DEFAULT_PRESETS } from './presetManager.js';
 
 // Initialize Three.js Application
 const container = document.getElementById('canvas-container');
 const app = new App(container);
+
+// Preset Manager for Hand Multipliers
+const presetManager = new PresetManager();
 
 // UI Elements
 const toggleBtn = document.getElementById('toggle-camera-btn');
@@ -48,10 +52,42 @@ const sliderZ = document.getElementById('slider-z');
 const valX = document.getElementById('val-x');
 const valY = document.getElementById('val-y');
 const valZ = document.getElementById('val-z');
+
+// Position Offset UI Controls
+const offsetSliderX = document.getElementById('offset-slider-x');
+const offsetSliderY = document.getElementById('offset-slider-y');
+const offsetSliderZ = document.getElementById('offset-slider-z');
+const offsetValX = document.getElementById('offset-val-x');
+const offsetValY = document.getElementById('offset-val-y');
+const offsetValZ = document.getElementById('offset-val-z');
+
 const resetMultipliersBtn = document.getElementById('reset-multipliers-btn');
 
-function updateMultiplier(axis, value, syncSlider = false) {
-  const num = parseFloat(value);
+// Preset UI Elements
+const presetSelect = document.getElementById('preset-select');
+const defaultsGroup = document.getElementById('preset-defaults-group');
+const customGroup = document.getElementById('preset-custom-group');
+const savePresetBtn = document.getElementById('save-preset-btn');
+const deletePresetBtn = document.getElementById('delete-preset-btn');
+
+function getCurrentMultiplierValues() {
+  return {
+    x: parseFloat(sliderX?.value || 1.0),
+    y: parseFloat(sliderY?.value || 1.0),
+    z: parseFloat(sliderZ?.value || 1.0),
+  };
+}
+
+function getCurrentOffsetValues() {
+  return {
+    x: parseFloat(offsetSliderX?.value || 0.0),
+    y: parseFloat(offsetSliderY?.value || 0.0),
+    z: parseFloat(offsetSliderZ?.value || 0.0),
+  };
+}
+
+function updateMultiplier(axis, value, syncSlider = false, autoSave = true) {
+  const num = Math.round(parseFloat(value) * 10) / 10;
   app.setMovementMultiplier(axis, num);
 
   if (axis === 'x' && valX) {
@@ -64,20 +100,203 @@ function updateMultiplier(axis, value, syncSlider = false) {
     valZ.textContent = `${num.toFixed(1)}x`;
     if (syncSlider && sliderZ) sliderZ.value = num;
   }
+
+  if (autoSave) {
+    const curMult = getCurrentMultiplierValues();
+    const curOff = getCurrentOffsetValues();
+    presetManager.saveActiveState(curMult, curOff);
+    syncPresetDropdownSelection(curMult, curOff);
+  }
 }
 
+function updateOffset(axis, value, syncSlider = false, autoSave = true) {
+  const num = Math.round(parseFloat(value) * 100) / 100;
+  app.setHandOffset(axis, num);
+  const sign = num > 0 ? '+' : '';
+  const formatted = `${sign}${num.toFixed(2)}m`;
+
+  if (axis === 'x' && offsetValX) {
+    offsetValX.textContent = formatted;
+    if (syncSlider && offsetSliderX) offsetSliderX.value = num;
+  } else if (axis === 'y' && offsetValY) {
+    offsetValY.textContent = formatted;
+    if (syncSlider && offsetSliderY) offsetSliderY.value = num;
+  } else if (axis === 'z' && offsetValZ) {
+    offsetValZ.textContent = formatted;
+    if (syncSlider && offsetSliderZ) offsetSliderZ.value = num;
+  }
+
+  if (autoSave) {
+    const curMult = getCurrentMultiplierValues();
+    const curOff = getCurrentOffsetValues();
+    presetManager.saveActiveState(curMult, curOff);
+    syncPresetDropdownSelection(curMult, curOff);
+  }
+}
+
+function renderPresetDropdown(selectedId = null) {
+  if (!presetSelect) return;
+
+  // Clear groups
+  if (defaultsGroup) defaultsGroup.innerHTML = '';
+  if (customGroup) customGroup.innerHTML = '';
+
+  // Populate built-in presets
+  DEFAULT_PRESETS.forEach((preset) => {
+    const opt = document.createElement('option');
+    opt.value = preset.id;
+    opt.textContent = preset.name;
+    defaultsGroup?.appendChild(opt);
+  });
+
+  // Populate custom user presets from localStorage
+  presetManager.customPresets.forEach((preset) => {
+    const opt = document.createElement('option');
+    opt.value = preset.id;
+    opt.textContent = `${preset.name} (${preset.values.x}x, ${preset.offsets?.y >= 0 ? '+' : ''}${preset.offsets?.y || 0}m)`;
+    customGroup?.appendChild(opt);
+  });
+
+  if (customGroup) {
+    customGroup.style.display = presetManager.customPresets.length > 0 ? '' : 'none';
+  }
+
+  if (selectedId) {
+    presetSelect.value = selectedId;
+  }
+  updateDeleteButtonVisibility();
+}
+
+function updateDeleteButtonVisibility() {
+  const isCustom = presetSelect?.value?.startsWith('custom_');
+  if (deletePresetBtn) {
+    deletePresetBtn.style.display = isCustom ? 'inline-block' : 'none';
+  }
+}
+
+function syncPresetDropdownSelection(values, offsets) {
+  const matchingId = presetManager.findMatchingPresetId(values, offsets);
+  if (matchingId) {
+    if (presetSelect) presetSelect.value = matchingId;
+  } else {
+    // If customized and no exact match, add or select temporary 'custom' option
+    let customOpt = presetSelect?.querySelector('option[value="__custom__"]');
+    if (!customOpt && presetSelect) {
+      customOpt = document.createElement('option');
+      customOpt.value = '__custom__';
+      customOpt.textContent = 'Custom (Modified)';
+      presetSelect.insertBefore(customOpt, presetSelect.firstChild);
+    }
+    if (presetSelect) presetSelect.value = '__custom__';
+  }
+  updateDeleteButtonVisibility();
+}
+
+function applyPresetById(presetId) {
+  const preset = presetManager.getPresetById(presetId);
+  if (!preset) return;
+
+  // Remove temporary custom option if present
+  const customOpt = presetSelect?.querySelector('option[value="__custom__"]');
+  if (customOpt) customOpt.remove();
+
+  // Multipliers
+  updateMultiplier('x', preset.values.x, true, false);
+  updateMultiplier('y', preset.values.y, true, false);
+  updateMultiplier('z', preset.values.z, true, false);
+
+  // Offsets
+  const offsets = preset.offsets || { x: 0.0, y: 0.0, z: 0.0 };
+  updateOffset('x', offsets.x, true, false);
+  updateOffset('y', offsets.y, true, false);
+  updateOffset('z', offsets.z, true, false);
+
+  presetManager.saveActiveState(preset.values, offsets);
+  if (presetSelect) presetSelect.value = preset.id;
+  updateDeleteButtonVisibility();
+}
+
+// Preset dropdown selection handler
+if (presetSelect) {
+  presetSelect.addEventListener('change', (e) => {
+    const selectedId = e.target.value;
+    if (selectedId && selectedId !== '__custom__') {
+      applyPresetById(selectedId);
+    }
+  });
+}
+
+// Save preset button handler
+if (savePresetBtn) {
+  savePresetBtn.addEventListener('click', () => {
+    const curMult = getCurrentMultiplierValues();
+    const curOff = getCurrentOffsetValues();
+    const defaultName = `Preset ${presetManager.customPresets.length + 1}`;
+    const name = window.prompt(
+      `Save current calibration as preset:\nMultipliers: (${curMult.x}x, ${curMult.y}x, ${curMult.z}x)\nOffsets: (${curOff.x}m, ${curOff.y}m, ${curOff.z}m)`,
+      defaultName
+    );
+
+    if (name !== null && name.trim()) {
+      const newPreset = presetManager.addPreset(name.trim(), curMult, curOff);
+      renderPresetDropdown(newPreset.id);
+      applyPresetById(newPreset.id);
+    }
+  });
+}
+
+// Delete custom preset button handler
+if (deletePresetBtn) {
+  deletePresetBtn.addEventListener('click', () => {
+    const currentId = presetSelect?.value;
+    if (!currentId || !currentId.startsWith('custom_')) return;
+
+    const preset = presetManager.getPresetById(currentId);
+    if (!preset) return;
+
+    if (window.confirm(`Delete preset "${preset.name}" from localStorage?`)) {
+      presetManager.deletePreset(currentId);
+      renderPresetDropdown('default');
+      applyPresetById('default');
+    }
+  });
+}
+
+// Multiplier slider input event listeners
 if (sliderX && sliderY && sliderZ) {
   sliderX.addEventListener('input', (e) => updateMultiplier('x', e.target.value));
   sliderY.addEventListener('input', (e) => updateMultiplier('y', e.target.value));
   sliderZ.addEventListener('input', (e) => updateMultiplier('z', e.target.value));
 }
 
+// Offset slider input event listeners
+if (offsetSliderX && offsetSliderY && offsetSliderZ) {
+  offsetSliderX.addEventListener('input', (e) => updateOffset('x', e.target.value));
+  offsetSliderY.addEventListener('input', (e) => updateOffset('y', e.target.value));
+  offsetSliderZ.addEventListener('input', (e) => updateOffset('z', e.target.value));
+}
+
+// Reset button handler (reverts to 1.0x default multipliers and 0.0m offsets)
 if (resetMultipliersBtn) {
   resetMultipliersBtn.addEventListener('click', () => {
-    updateMultiplier('x', 1.0, true);
-    updateMultiplier('y', 1.0, true);
-    updateMultiplier('z', 1.0, true);
+    applyPresetById('default');
   });
+}
+
+// Load persisted active calibration or default on startup
+const savedActive = presetManager.loadActiveState();
+if (savedActive) {
+  updateMultiplier('x', savedActive.values.x, true, false);
+  updateMultiplier('y', savedActive.values.y, true, false);
+  updateMultiplier('z', savedActive.values.z, true, false);
+  updateOffset('x', savedActive.offsets.x, true, false);
+  updateOffset('y', savedActive.offsets.y, true, false);
+  updateOffset('z', savedActive.offsets.z, true, false);
+  renderPresetDropdown();
+  syncPresetDropdownSelection(savedActive.values, savedActive.offsets);
+} else {
+  renderPresetDropdown('default');
+  applyPresetById('default');
 }
 
 // Initialize HandDetector

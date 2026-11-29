@@ -55,6 +55,13 @@ export class App {
       z: 1.0,
     };
 
+    // Hand position baseline offsets (in world units/meters)
+    this.offsets = {
+      x: 0.0,
+      y: 0.0,
+      z: 0.0,
+    };
+
     this._onResize = this._onResize.bind(this);
 
     this.init();
@@ -287,15 +294,15 @@ export class App {
         deltaX = (0.5 - palmX) * 2.0;
       }
       const xAnchor = hands.length === 1 ? 0 : (i === 0 ? -0.4 : 0.4);
-      const xOffset = xAnchor + deltaX * 1.8 * this.multipliers.x;
+      const xOffset = xAnchor + this.offsets.x + deltaX * 1.8 * this.multipliers.x;
 
       // Vertical elevation relative to camera center (in meters)
       const deltaY = hand.height?.meters || 0;
-      const yElevation = 1.0 + deltaY * 2.5 * this.multipliers.y;
+      const yElevation = 1.0 + this.offsets.y + deltaY * 2.5 * this.multipliers.y;
 
       // Depth distance relative to 0.5m baseline (in meters)
       const deltaZ = -(hand.distance?.meters ? hand.distance.meters - 0.5 : 0);
-      const zDepth = deltaZ * 3.0 * this.multipliers.z;
+      const zDepth = 0.0 + this.offsets.z + deltaZ * 3.0 * this.multipliers.z;
 
       const baseOffset = new THREE.Vector3(xOffset, yElevation, zDepth);
 
@@ -460,6 +467,27 @@ export class App {
     if (multipliers.x !== undefined) this.setMovementMultiplier('x', multipliers.x);
     if (multipliers.y !== undefined) this.setMovementMultiplier('y', multipliers.y);
     if (multipliers.z !== undefined) this.setMovementMultiplier('z', multipliers.z);
+  }
+
+  /**
+   * Set baseline position offset for a specific axis ('x' | 'y' | 'z') in meters.
+   * @param {'x'|'y'|'z'} axis
+   * @param {number} value
+   */
+  setHandOffset(axis, value) {
+    if (axis in this.offsets) {
+      this.offsets[axis] = Math.max(-5.0, Math.min(5.0, parseFloat(value) || 0.0));
+    }
+  }
+
+  /**
+   * Set baseline position offsets for multiple axes.
+   * @param {{x?: number, y?: number, z?: number}} offsets
+   */
+  setHandOffsets(offsets = {}) {
+    if (offsets.x !== undefined) this.setHandOffset('x', offsets.x);
+    if (offsets.y !== undefined) this.setHandOffset('y', offsets.y);
+    if (offsets.z !== undefined) this.setHandOffset('z', offsets.z);
   }
 
   /**
