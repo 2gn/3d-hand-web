@@ -1,8 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import RAPIER from '@dimforge/rapier3d-compat';
 import { HAND_CONNECTIONS, HAND_LANDMARKS } from './handDetector.js';
 import { HandExtrapolator } from './handExtrapolator.js';
 import { InteractiveCube } from './interactiveCube.js';
+
+// Initialize Rapier WebAssembly physics engine
+await RAPIER.init();
 
 /**
  * Three.js 3D Hand/Palm Visualization Application.
@@ -23,11 +27,16 @@ export class App {
     this.controls = null;
     this.clock = new THREE.Clock();
 
+    // Rapier Physics World
+    this.physicsWorld = null;
+    this.floorCollider = null;
+
     // World entities
     this.handMeshes = [];
     this.gridHelper = null;
     this.floor = null;
     this.cube = null;
+    this.cubes = [];
     this.ambientLight = null;
     this.directionalLight = null;
 
@@ -177,13 +186,75 @@ export class App {
     this.floor.receiveShadow = true;
     this.scene.add(this.floor);
 
-    // Interactive Cube with gravity and grabbing physics
-    this.cube = new InteractiveCube({
+    // Initialize Rapier 3D Physics World with standard gravity (-9.81 m/s²)
+    this.physicsWorld = new RAPIER.World({ x: 0.0, y: -9.81, z: 0.0 });
+
+    // Static Floor Collider (top surface matches floor at y = 0.0)
+    const floorColliderDesc = RAPIER.ColliderDesc.cuboid(6.0, 0.1, 6.0)
+      .setTranslation(0.0, -0.1, 0.0)
+      .setFriction(0.8)
+      .setRestitution(0.3);
+    this.floorCollider = this.physicsWorld.createCollider(floorColliderDesc);
+
+    // Arena Boundary Wall Colliders (prevent cubes from flying into the void)
+    const arenaSize = 6.0;
+    const wallHeight = 5.0;
+    const wallThick = 0.2;
+
+    this.physicsWorld.createCollider(
+      RAPIER.ColliderDesc.cuboid(arenaSize, wallHeight, wallThick)
+        .setTranslation(0.0, wallHeight, -arenaSize)
+        .setRestitution(0.3)
+    );
+    this.physicsWorld.createCollider(
+      RAPIER.ColliderDesc.cuboid(arenaSize, wallHeight, wallThick)
+        .setTranslation(0.0, wallHeight, arenaSize)
+        .setRestitution(0.3)
+    );
+    this.physicsWorld.createCollider(
+      RAPIER.ColliderDesc.cuboid(wallThick, wallHeight, arenaSize)
+        .setTranslation(-arenaSize, wallHeight, 0.0)
+        .setRestitution(0.3)
+    );
+    this.physicsWorld.createCollider(
+      RAPIER.ColliderDesc.cuboid(wallThick, wallHeight, arenaSize)
+        .setTranslation(arenaSize, wallHeight, 0.0)
+        .setRestitution(0.3)
+    );
+
+    // Interactive Cubes: Light (left), Normal (center), Heavy (right) side-by-side
+    this.lightCube = new InteractiveCube({
       scene: this.scene,
-      size: 0.35,
-      spawnPos: new THREE.Vector3(0, 1.2, 0),
-      gravity: -9.8,
+      world: this.physicsWorld,
+      RAPIER,
+      id: 'light',
+      name: 'Light Cube',
+      weightType: 'light',
+      spawnPos: new THREE.Vector3(-0.65, 1.2, 0),
     });
+
+    this.normalCube = new InteractiveCube({
+      scene: this.scene,
+      world: this.physicsWorld,
+      RAPIER,
+      id: 'normal',
+      name: 'Normal Cube',
+      weightType: 'normal',
+      spawnPos: new THREE.Vector3(0.0, 1.2, 0),
+    });
+
+    this.heavyCube = new InteractiveCube({
+      scene: this.scene,
+      world: this.physicsWorld,
+      RAPIER,
+      id: 'heavy',
+      name: 'Heavy Cube',
+      weightType: 'heavy',
+      spawnPos: new THREE.Vector3(0.65, 1.2, 0),
+    });
+
+    this.cubes = [this.lightCube, this.normalCube, this.heavyCube];
+    this.cube = this.normalCube;
 
     // Instantiate 3D hand skeletons (supports up to 2 hands)
     this.handMeshes = this.handColors.map((color) => this._createHandMeshGroup(color));
@@ -242,6 +313,7 @@ export class App {
       extrapolator,
       baseColor: color,
       isGripped: false,
+      grabbedObject: null,
       _grabBaseY: null,
       _grabInputY: null,
       _releaseOffsetY: 0,
@@ -302,29 +374,25 @@ export class App {
       const xAnchor = hands.length === 1 ? 0 : (i === 0 ? -0.4 : 0.4);
       const xOffset = xAnchor + this.offsets.x + deltaX * 1.8 * this.multipliers.x;
 
-      // Check if this hand is currently holding the heavy cube
-      const isHoldingCube = Boolean(
-        this.cube &&
-        this.cube.isGrabbed &&
-        (this.cube.grabbedByHand === meshGroup || this.cube.grabbedByHand === null)
-      );
+      // Check which cube (if any) this hand is currently holding
+      const holdingCube = meshGroup.grabbedObject;
 
       // Vertical elevation relative to camera center (in meters)
       const deltaY = hand.height?.meters || 0;
       const rawY = 1.0 + this.offsets.y + deltaY * 2.5 * this.multipliers.y;
 
       let yElevation = rawY;
-      if (isHoldingCube) {
+      if (holdingCube && holdingCube.isGrabbed) {
         if (meshGroup._grabBaseY === null) {
           // Initialize grab reference position to avoid any sudden vertical jump
           meshGroup._grabBaseY = rawY;
           meshGroup._grabInputY = rawY;
           meshGroup._releaseOffsetY = 0;
         }
-        // Heavy cube effect: hand movement along the Y axis is multiplied by 0.8
-        const heavyFactor = this.cube.heavyMultiplierY ?? 0.8;
+        // Cube weight Y-multiplier: Light (1.2x), Normal (1.0x), Heavy (0.8x)
+        const weightFactor = holdingCube.yMultiplier ?? 1.0;
         const movementFromGrab = rawY - meshGroup._grabInputY;
-        yElevation = meshGroup._grabBaseY + movementFromGrab * heavyFactor;
+        yElevation = meshGroup._grabBaseY + movementFromGrab * weightFactor;
         meshGroup._releaseOffsetY = yElevation - rawY;
       } else {
         meshGroup._grabBaseY = null;
@@ -374,6 +442,7 @@ export class App {
       meshGroup._grabBaseY = null;
       meshGroup._grabInputY = null;
       meshGroup._releaseOffsetY = 0;
+      meshGroup.grabbedObject = null;
       if (meshGroup.isGripped) {
         meshGroup.isGripped = false;
         meshGroup.joints.forEach((joint) => {
@@ -387,26 +456,33 @@ export class App {
       }
     });
 
-    // Release cube if it was held by a cleared hand
-    if (this.cube && this.cube.isGrabbed) {
-      this.cube.release();
-    }
+    // Release all cubes held by cleared hands
+    this.cubes.forEach((cube) => {
+      if (cube.isGrabbed) {
+        cube.release();
+      }
+    });
   }
 
   /**
-   * Reset the interactive cube to its spawn position.
+   * Reset all interactive cubes to their spawn positions.
+   */
+  resetCubes() {
+    this.cubes.forEach((cube) => cube.reset());
+  }
+
+  /**
+   * Reset interactive cubes (alias for resetCubes).
    */
   resetCube() {
-    if (this.cube) {
-      this.cube.reset();
-    }
+    this.resetCubes();
   }
 
   /**
    * Frame update logic: updates controls, animations, and dynamic state.
    * Runs on every Three.js render frame (60+ FPS) to perform damped extrapolation
    * between the ~30 FPS webcam inference updates for all 21 landmarks and bones,
-   * and steps the interactive cube physics and grabbing simulation.
+   * and steps the interactive cubes' physics and grabbing simulation.
    * @param {number} deltaTime Time elapsed since previous frame in seconds
    */
   update(deltaTime) {
@@ -420,24 +496,38 @@ export class App {
       meshGroup.extrapolator.update(deltaTime, now, meshGroup, HAND_CONNECTIONS);
     }
 
-    // Update cube physics & hand grab/release interactions
-    if (this.cube) {
-      this.cube.update(deltaTime, this.handMeshes);
+    // Step Rapier 3D physics simulation
+    if (this.physicsWorld) {
+      this.physicsWorld.step();
+    }
 
-      // Determine human-readable cube state
-      const state = this.cube.isGrabbed
-        ? 'Grabbed (Heavy 0.8x Y)'
-        : this.cube.isHovered
-        ? 'Ready'
-        : this.cube.position.y > this.cube.floorY + this.cube.halfSize + 0.05
-        ? 'In Air'
-        : 'Rest';
+    // Update all 3 interactive cubes & hand grab/release interactions
+    for (let c = 0; c < this.cubes.length; c++) {
+      this.cubes[c].update(deltaTime, this.handMeshes);
+    }
 
-      if (state !== this._lastCubeState) {
-        this._lastCubeState = state;
-        for (const cb of this._cubeStateCallbacks) {
-          cb(state);
-        }
+    // Determine aggregate human-readable cube state
+    const grabbedCube = this.cubes.find((c) => c.isGrabbed);
+    const hoveredCube = this.cubes.find((c) => c.isHovered);
+
+    let state = 'Free';
+    if (grabbedCube) {
+      this.cube = grabbedCube;
+      state = `Grabbed (${grabbedCube.name} ${grabbedCube.yMultiplier}x Y)`;
+    } else if (hoveredCube) {
+      this.cube = hoveredCube;
+      state = `Ready (${hoveredCube.name})`;
+    } else {
+      const anyInAir = this.cubes.some(
+        (c) => c.position.y > c.floorY + c.halfSize + 0.05
+      );
+      state = anyInAir ? 'In Air' : 'Free';
+    }
+
+    if (state !== this._lastCubeState) {
+      this._lastCubeState = state;
+      for (const cb of this._cubeStateCallbacks) {
+        cb(state);
       }
     }
   }
@@ -586,8 +676,13 @@ export class App {
     this.stop();
     window.removeEventListener('resize', this._onResize);
 
-    if (this.cube) {
-      this.cube.dispose();
+    if (this.cubes) {
+      this.cubes.forEach((cube) => cube.dispose());
+    }
+
+    if (this.physicsWorld) {
+      this.physicsWorld.free();
+      this.physicsWorld = null;
     }
 
     if (this.floor) {

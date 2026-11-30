@@ -1,42 +1,74 @@
 import * as THREE from 'three';
 
 /**
- * Interactive 3D Cube with realistic gravity physics, floor collision,
+ * Interactive 3D Cube powered by Rapier 3D Physics Engine.
+ * Supports realistic rigid-body collisions, tumbling, resting flat on faces,
  * and 3D hand grabbing & throwing interactions.
  */
 export class InteractiveCube {
   /**
-   * @param {Object} [options]
+   * @param {Object} options
    * @param {THREE.Scene} options.scene The Three.js scene to add the cube to
-   * @param {number} [options.size=0.35] Cube side length in world units
+   * @param {RAPIER.World} options.world The Rapier 3D physics world
+   * @param {Object} options.RAPIER The Rapier library module
+   * @param {string} [options.id='cube'] Unique identifier
+   * @param {string} [options.name='Cube'] Display name
+   * @param {'light'|'normal'|'heavy'} [options.weightType='normal'] Weight category
    * @param {THREE.Vector3} [options.spawnPos] Initial spawn position
-   * @param {number} [options.gravity=-9.8] Gravity acceleration (units/s^2)
-   * @param {number} [options.restitution=0.45] Bounciness on collision (0-1)
-   * @param {number} [options.friction=0.88] Surface friction when touching floor (0-1)
-   * @param {number} [options.grabRadius=0.45] Max distance from hand grasp center to grab cube
+   * @param {number} [options.size] Cube side length in world units
+   * @param {number} [options.yMultiplier] Hand Y movement multiplier when held
+   * @param {number} [options.grabRadius=0.45] Proximity radius to grab
    */
   constructor(options = {}) {
     this.scene = options.scene;
-    this.size = options.size ?? 0.35;
+    this.world = options.world;
+    this.RAPIER = options.RAPIER;
+    this.id = options.id ?? 'cube';
+    this.name = options.name ?? 'Cube';
+    this.weightType = options.weightType ?? 'normal'; // 'light' | 'normal' | 'heavy'
+
+    // Y movement multiplier when held: 1.2x (Light), 1.0x (Normal), 0.8x (Heavy)
+    this.yMultiplier =
+      options.yMultiplier ??
+      (this.weightType === 'heavy' ? 0.8 : this.weightType === 'light' ? 1.2 : 1.0);
+
+    // Cube size: Light (0.30m), Normal (0.35m), Heavy (0.38m)
+    this.size =
+      options.size ??
+      (this.weightType === 'heavy' ? 0.38 : this.weightType === 'light' ? 0.30 : 0.35);
     this.halfSize = this.size / 2;
     this.spawnPos = options.spawnPos?.clone() ?? new THREE.Vector3(0, 1.2, 0);
 
-    // Heavy cube configuration
-    this.isHeavy = options.isHeavy ?? true;
-    this.heavyMultiplierY = options.heavyMultiplierY ?? 0.8;
+    // Physics parameters based on weightType
+    if (this.weightType === 'light') {
+      this.density = options.density ?? 0.3;
+      this.restitution = options.restitution ?? 0.7; // Bouncy
+      this.friction = options.friction ?? 0.6;
+      this.linearDamping = options.linearDamping ?? 0.4;
+      this.angularDamping = options.angularDamping ?? 0.5;
+      this.gravityScale = options.gravityScale ?? 0.6; // Floats down gently
+    } else if (this.weightType === 'heavy') {
+      this.density = options.density ?? 5.0; // Dense and heavy
+      this.restitution = options.restitution ?? 0.15; // Low bounce, solid thud
+      this.friction = options.friction ?? 0.95; // Strong grip
+      this.linearDamping = options.linearDamping ?? 0.1;
+      this.angularDamping = options.angularDamping ?? 0.6;
+      this.gravityScale = options.gravityScale ?? 1.4; // Drops fast and heavy
+    } else {
+      // Normal
+      this.density = options.density ?? 1.0;
+      this.restitution = options.restitution ?? 0.4;
+      this.friction = options.friction ?? 0.75;
+      this.linearDamping = options.linearDamping ?? 0.2;
+      this.angularDamping = options.angularDamping ?? 0.4;
+      this.gravityScale = options.gravityScale ?? 1.0;
+    }
 
-    // Heavy physics parameters
-    this.gravity = options.gravity ?? -12.0;
-    this.restitution = options.restitution ?? 0.22;
-    this.friction = options.friction ?? 0.92;
-    this.airDamping = 0.992;
-    this.floorY = 0;
+    this.floorY = options.floorY ?? 0;
     this.grabRadius = options.grabRadius ?? 0.45;
 
-    // Physics state
+    // Position state
     this.position = this.spawnPos.clone();
-    this.velocity = new THREE.Vector3(0, 0, 0);
-    this.angularVelocity = new THREE.Vector3(0, 0, 0);
 
     // Interaction state
     this.isGrabbed = false;
@@ -46,14 +78,32 @@ export class InteractiveCube {
     this._lastGraspPos = new THREE.Vector3(0, 0, 0);
     this._smoothedHandVel = new THREE.Vector3(0, 0, 0);
 
-    // Heavy metallic visual colors
-    this.colors = {
-      default: 0x475569,  // Solid slate / forged steel
-      hovered: 0x38bdf8,  // Vibrant cyan hover glow
-      grabbed: 0xf43f5e,  // Rose grabbed glow
+    // Visual theme colors based on weightType
+    const themeColors = {
+      light: {
+        default: 0x38bdf8, // Airy Sky Blue
+        hovered: 0x7dd3fc, // Glowing Cyan
+        grabbed: 0x06b6d4, // Bright Cyan
+      },
+      normal: {
+        default: 0xf59e0b, // Amber Gold
+        hovered: 0xfbbf24, // Glowing Gold
+        grabbed: 0xf43f5e, // Rose
+      },
+      heavy: {
+        default: 0x475569, // Dark Slate / Titanium Steel
+        hovered: 0x94a3b8, // Steel Grey Highlight
+        grabbed: 0xec4899, // Magenta
+      },
     };
 
+    this.colors = options.colors ?? (themeColors[this.weightType] || themeColors.normal);
+
+    // 1. Create Three.js Visual Mesh
     this._createMesh();
+
+    // 2. Create Rapier 3D Rigid Body & Collider
+    this._createPhysics();
   }
 
   /**
@@ -63,27 +113,54 @@ export class InteractiveCube {
   _createMesh() {
     this.group = new THREE.Group();
 
-    // Primary cube body: dense metallic block
     const geometry = new THREE.BoxGeometry(this.size, this.size, this.size);
-    this.material = new THREE.MeshStandardMaterial({
+
+    let materialOptions = {
       color: this.colors.default,
-      roughness: 0.28,
-      metalness: 0.75,
+      roughness: 0.35,
+      metalness: 0.3,
       emissive: 0x000000,
       emissiveIntensity: 0.0,
-    });
+    };
+    let edgeColor = 0xffffff;
+    let edgeOpacity = 0.4;
 
+    if (this.weightType === 'light') {
+      materialOptions = {
+        color: this.colors.default,
+        roughness: 0.2,
+        metalness: 0.1,
+        transparent: true,
+        opacity: 0.88,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.1,
+      };
+      edgeColor = 0xbae6fd;
+      edgeOpacity = 0.6;
+    } else if (this.weightType === 'heavy') {
+      materialOptions = {
+        color: this.colors.default,
+        roughness: 0.25,
+        metalness: 0.8,
+        emissive: 0x000000,
+        emissiveIntensity: 0.0,
+      };
+      edgeColor = 0x94a3b8;
+      edgeOpacity = 0.7;
+    }
+
+    this.material = new THREE.MeshStandardMaterial(materialOptions);
     this.mesh = new THREE.Mesh(geometry, this.material);
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
     this.group.add(this.mesh);
 
-    // Subtle edge highlight lines for enhanced 3D visibility
+    // Edge highlight lines for enhanced 3D visibility
     const edgesGeometry = new THREE.EdgesGeometry(geometry);
     this.edgesMaterial = new THREE.LineBasicMaterial({
-      color: 0xffffff,
+      color: edgeColor,
       transparent: true,
-      opacity: 0.35,
+      opacity: edgeOpacity,
     });
     this.edges = new THREE.LineSegments(edgesGeometry, this.edgesMaterial);
     this.group.add(this.edges);
@@ -92,6 +169,38 @@ export class InteractiveCube {
 
     if (this.scene) {
       this.scene.add(this.group);
+    }
+  }
+
+  /**
+   * Create Rapier 3D rigid body and box collider.
+   * @private
+   */
+  _createPhysics() {
+    if (!this.world || !this.RAPIER) return;
+
+    // Dynamic rigid body
+    const bodyDesc = this.RAPIER.RigidBodyDesc.dynamic()
+      .setTranslation(this.spawnPos.x, this.spawnPos.y, this.spawnPos.z)
+      .setLinearDamping(this.linearDamping)
+      .setAngularDamping(this.angularDamping);
+
+    this.rigidBody = this.world.createRigidBody(bodyDesc);
+
+    // Box collider matching the visual dimensions
+    const colliderDesc = this.RAPIER.ColliderDesc.cuboid(
+      this.halfSize,
+      this.halfSize,
+      this.halfSize
+    )
+      .setDensity(this.density)
+      .setFriction(this.friction)
+      .setRestitution(this.restitution);
+
+    this.collider = this.world.createCollider(colliderDesc, this.rigidBody);
+
+    if (this.gravityScale !== undefined) {
+      this.rigidBody.setGravityScale(this.gravityScale, true);
     }
   }
 
@@ -121,12 +230,11 @@ export class InteractiveCube {
   }
 
   /**
-   * Frame update: checks hand proximity and grip state, updates grab or physics simulation.
+   * Frame update: checks hand proximity and grip state, updates grab or synchronizes physics.
    * @param {number} deltaTime Time delta in seconds
    * @param {Array<Object>} handMeshes Array of active hand mesh groups
    */
   update(deltaTime, handMeshes = []) {
-    // Clamp dt to avoid physics explosions during tab switching or frame drops
     const dt = Math.min(Math.max(deltaTime, 0.0001), 0.05);
 
     let closestHand = null;
@@ -151,25 +259,37 @@ export class InteractiveCube {
 
     this.isHovered = !this.isGrabbed && closestDist <= this.grabRadius;
 
-    // 2. Handle Grab Triggering
+    // 2. Handle Grab Triggering (only if hand isn't already holding another cube)
     if (!this.isGrabbed) {
-      if (closestHand && closestDist <= this.grabRadius && closestHand.isGripped) {
+      if (
+        closestHand &&
+        closestDist <= this.grabRadius &&
+        closestHand.isGripped &&
+        !closestHand.grabbedObject
+      ) {
         this.grab(closestHand, closestGraspPoint);
       }
     }
 
-    // 3. Handle Active Grab or Physics Integration
+    // 3. Handle Active Grab or Physics Synchronization
     if (this.isGrabbed) {
       this._updateGrabbedState(dt, closestGraspPoint);
-    } else {
-      this._updatePhysics(dt);
+    } else if (this.rigidBody) {
+      // Synchronize Three.js visual mesh with Rapier rigid body simulation
+      const t = this.rigidBody.translation();
+      const r = this.rigidBody.rotation();
+      this.position.set(t.x, t.y, t.z);
+      this.group.position.set(t.x, t.y, t.z);
+      this.group.quaternion.set(r.x, r.y, r.z, r.w);
+
+      // Auto-respawn safety if fallen through void
+      if (t.y < -3.0) {
+        this.reset();
+      }
     }
 
     // 4. Update Visual Feedback
     this._updateVisuals();
-
-    // 5. Synchronize 3D Mesh
-    this.group.position.copy(this.position);
   }
 
   /**
@@ -180,8 +300,14 @@ export class InteractiveCube {
   grab(hand, graspPoint) {
     this.isGrabbed = true;
     this.grabbedByHand = hand;
-    this.velocity.set(0, 0, 0);
-    this.angularVelocity.set(0, 0, 0);
+    hand.grabbedObject = this;
+
+    // Switch Rapier body to kinematic mode while hand holds it
+    if (this.rigidBody && this.RAPIER) {
+      this.rigidBody.setBodyType(this.RAPIER.RigidBodyType.KinematicPositionBased, true);
+      this.rigidBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      this.rigidBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    }
 
     // Preserve the relative offset from the hand's grasp point to cube center
     this.grabOffset.copy(this.position).sub(graspPoint);
@@ -190,30 +316,46 @@ export class InteractiveCube {
   }
 
   /**
-   * Release the cube, imparting the hand's release velocity.
+   * Release the cube, imparting the hand's release velocity to Rapier rigid body.
    */
   release() {
     if (!this.isGrabbed) return;
 
+    if (this.grabbedByHand && this.grabbedByHand.grabbedObject === this) {
+      this.grabbedByHand.grabbedObject = null;
+    }
+
     this.isGrabbed = false;
     this.grabbedByHand = null;
 
-    // Apply smoothed hand velocity as the cube's throw velocity
-    this.velocity.copy(this._smoothedHandVel);
+    // Switch Rapier body back to dynamic simulation
+    if (this.rigidBody && this.RAPIER) {
+      this.rigidBody.setBodyType(this.RAPIER.RigidBodyType.Dynamic, true);
 
-    // Clamp throw velocity to realistic range (max 10 m/s)
-    const maxThrowSpeed = 10.0;
-    const speed = this.velocity.length();
-    if (speed > maxThrowSpeed) {
-      this.velocity.multiplyScalar(maxThrowSpeed / speed);
+      // Clamp throw velocity to realistic range (max 10 m/s)
+      const maxThrowSpeed = 10.0;
+      const speed = this._smoothedHandVel.length();
+      if (speed > maxThrowSpeed) {
+        this._smoothedHandVel.multiplyScalar(maxThrowSpeed / speed);
+      }
+
+      this.rigidBody.setLinvel(
+        {
+          x: this._smoothedHandVel.x,
+          y: this._smoothedHandVel.y,
+          z: this._smoothedHandVel.z,
+        },
+        true
+      );
+
+      // Add tumbling angular velocity based on throw direction
+      const tumblingAngVel = {
+        x: (Math.random() - 0.5) * 3.0 + this._smoothedHandVel.z * 1.5,
+        y: (Math.random() - 0.5) * 2.0,
+        z: (Math.random() - 0.5) * 3.0 - this._smoothedHandVel.x * 1.5,
+      };
+      this.rigidBody.setAngvel(tumblingAngVel, true);
     }
-
-    // Add tumbling angular velocity based on throw direction
-    this.angularVelocity.set(
-      (Math.random() - 0.5) * 4.0 + this.velocity.z * 1.5,
-      (Math.random() - 0.5) * 3.0,
-      (Math.random() - 0.5) * 4.0 - this.velocity.x * 1.5
-    );
   }
 
   /**
@@ -258,78 +400,17 @@ export class InteractiveCube {
     // Target position held in hand
     const targetPos = currentGraspPoint.clone().add(this.grabOffset);
 
-    // Soft follow with slight lerp for physical, elastic feel
-    this.position.lerp(targetPos, 0.65);
-
-    // Tumble slightly towards hand motion
-    this.group.rotation.x += this._smoothedHandVel.z * dt * 0.5;
-    this.group.rotation.z -= this._smoothedHandVel.x * dt * 0.5;
-  }
-
-  /**
-   * Update free-fall physics, gravity, velocities, and floor/wall collisions.
-   * @private
-   */
-  _updatePhysics(dt) {
-    // 1. Apply gravity
-    this.velocity.y += this.gravity * dt;
-
-    // 2. Air resistance
-    this.velocity.multiplyScalar(this.airDamping);
-    this.angularVelocity.multiplyScalar(0.985);
-
-    // 3. Integrate position
-    this.position.addScaledVector(this.velocity, dt);
-
-    // 4. Integrate rotation
-    this.group.rotation.x += this.angularVelocity.x * dt;
-    this.group.rotation.y += this.angularVelocity.y * dt;
-    this.group.rotation.z += this.angularVelocity.z * dt;
-
-    // 5. Floor collision
-    const minY = this.floorY + this.halfSize;
-    if (this.position.y <= minY) {
-      this.position.y = minY;
-
-      if (this.velocity.y < 0) {
-        // Bounce with restitution
-        this.velocity.y = -this.velocity.y * this.restitution;
-
-        // Ground friction reduces horizontal sliding
-        this.velocity.x *= this.friction;
-        this.velocity.z *= this.friction;
-
-        // Ground friction dampens angular velocity
-        this.angularVelocity.multiplyScalar(0.7);
-
-        // Rest threshold to prevent micro-jitter
-        if (Math.abs(this.velocity.y) < 0.25) {
-          this.velocity.y = 0;
-        }
-      }
+    // Prevent cube from sinking below floor while held
+    const minY = (this.floorY ?? 0) + this.halfSize;
+    if (targetPos.y < minY) {
+      targetPos.y = minY;
     }
 
-    // 6. Grid boundary bounds clamping (-4.8 to 4.8)
-    const bound = 4.8;
-    if (this.position.x < -bound) {
-      this.position.x = -bound;
-      this.velocity.x = -this.velocity.x * 0.5;
-    } else if (this.position.x > bound) {
-      this.position.x = bound;
-      this.velocity.x = -this.velocity.x * 0.5;
-    }
+    this.position.copy(targetPos);
+    this.group.position.copy(targetPos);
 
-    if (this.position.z < -bound) {
-      this.position.z = -bound;
-      this.velocity.z = -this.velocity.z * 0.5;
-    } else if (this.position.z > bound) {
-      this.position.z = bound;
-      this.velocity.z = -this.velocity.z * 0.5;
-    }
-
-    // Auto-respawn safety if fallen through void
-    if (this.position.y < -3.0) {
-      this.reset();
+    if (this.rigidBody) {
+      this.rigidBody.setNextKinematicTranslation(targetPos);
     }
   }
 
@@ -338,24 +419,38 @@ export class InteractiveCube {
    * @private
    */
   _updateVisuals() {
+    if (!this.material || !this.edgesMaterial) return;
+
     if (this.isGrabbed) {
       this.material.color.setHex(this.colors.grabbed);
       this.material.emissive.setHex(this.colors.grabbed);
       this.material.emissiveIntensity = 0.45;
       this.edgesMaterial.color.setHex(0xffffff);
-      this.edgesMaterial.opacity = 0.8;
+      this.edgesMaterial.opacity = 0.9;
     } else if (this.isHovered) {
       this.material.color.setHex(this.colors.hovered);
       this.material.emissive.setHex(this.colors.hovered);
       this.material.emissiveIntensity = 0.25;
       this.edgesMaterial.color.setHex(0xffffff);
-      this.edgesMaterial.opacity = 0.6;
+      this.edgesMaterial.opacity = 0.7;
     } else {
       this.material.color.setHex(this.colors.default);
-      this.material.emissive.setHex(0x000000);
-      this.material.emissiveIntensity = 0.0;
-      this.edgesMaterial.color.setHex(0xffffff);
-      this.edgesMaterial.opacity = 0.35;
+      if (this.weightType === 'light') {
+        this.material.emissive.setHex(0x0284c7);
+        this.material.emissiveIntensity = 0.1;
+      } else {
+        this.material.emissive.setHex(0x000000);
+        this.material.emissiveIntensity = 0.0;
+      }
+      this.edgesMaterial.color.setHex(
+        this.weightType === 'light'
+          ? 0xbae6fd
+          : this.weightType === 'heavy'
+          ? 0x94a3b8
+          : 0xffffff
+      );
+      this.edgesMaterial.opacity =
+        this.weightType === 'light' ? 0.6 : this.weightType === 'heavy' ? 0.7 : 0.4;
     }
   }
 
@@ -367,20 +462,35 @@ export class InteractiveCube {
     if (newSpawnPos) {
       this.spawnPos.copy(newSpawnPos);
     }
+    if (this.grabbedByHand && this.grabbedByHand.grabbedObject === this) {
+      this.grabbedByHand.grabbedObject = null;
+    }
     this.isGrabbed = false;
     this.grabbedByHand = null;
+
+    if (this.rigidBody && this.RAPIER) {
+      this.rigidBody.setBodyType(this.RAPIER.RigidBodyType.Dynamic, true);
+      this.rigidBody.setTranslation(this.spawnPos, true);
+      this.rigidBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      this.rigidBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      this.rigidBody.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+    }
+
     this.position.copy(this.spawnPos);
-    this.velocity.set(0, 0, 0);
-    this.angularVelocity.set(0, 0, 0);
-    this.group.rotation.set(0, 0, 0);
-    this.group.position.copy(this.position);
+    this.group.position.copy(this.spawnPos);
+    this.group.quaternion.identity();
     this._updateVisuals();
   }
 
   /**
-   * Dispose geometry and materials.
+   * Dispose geometry, materials, and Rapier rigid body.
    */
   dispose() {
+    if (this.world && this.rigidBody) {
+      this.world.removeRigidBody(this.rigidBody);
+      this.rigidBody = null;
+      this.collider = null;
+    }
     if (this.mesh) {
       this.mesh.geometry.dispose();
       this.material.dispose();

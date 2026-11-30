@@ -27,21 +27,25 @@ app.onRenderFps((fps) => {
 app.onCubeState((state) => {
   if (cubeStatusEl) {
     cubeStatusEl.textContent = state;
-    const modifier = state.startsWith('Grabbed') ? 'grabbed' : state === 'Ready' ? 'hovered' : '';
+    const modifier = state.startsWith('Grabbed')
+      ? 'grabbed'
+      : state.startsWith('Ready')
+      ? 'hovered'
+      : '';
     cubeStatusEl.className = `fps-val cube-val ${modifier}`;
   }
 });
 
-// Reset Cube button and 'R' shortcut
+// Reset Cubes button and 'R' shortcut
 if (resetCubeBtn) {
   resetCubeBtn.addEventListener('click', () => {
-    app.resetCube();
+    app.resetCubes();
   });
 }
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'r' || e.key === 'R') {
-    app.resetCube();
+    app.resetCubes();
   }
 });
 
