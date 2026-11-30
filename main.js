@@ -65,6 +65,10 @@ const offsetValX = document.getElementById('offset-val-x');
 const offsetValY = document.getElementById('offset-val-y');
 const offsetValZ = document.getElementById('offset-val-z');
 
+// Grab Stickiness UI Controls
+const sliderStickiness = document.getElementById('slider-stickiness');
+const valStickiness = document.getElementById('val-stickiness');
+
 const resetMultipliersBtn = document.getElementById('reset-multipliers-btn');
 const flipZCheckbox = document.getElementById('flip-z-checkbox');
 
@@ -95,6 +99,10 @@ function getFlipZValue() {
   return Boolean(flipZCheckbox?.checked);
 }
 
+function getCurrentStickinessValue() {
+  return parseInt(sliderStickiness?.value || 8, 10);
+}
+
 function updateMultiplier(axis, value, syncSlider = false, autoSave = true) {
   const num = Math.round(parseFloat(value) * 10) / 10;
   app.setMovementMultiplier(axis, num);
@@ -114,8 +122,9 @@ function updateMultiplier(axis, value, syncSlider = false, autoSave = true) {
     const curMult = getCurrentMultiplierValues();
     const curOff = getCurrentOffsetValues();
     const curFlipZ = getFlipZValue();
-    presetManager.saveActiveState(curMult, curOff, curFlipZ);
-    syncPresetDropdownSelection(curMult, curOff, curFlipZ);
+    const curStickiness = getCurrentStickinessValue();
+    presetManager.saveActiveState(curMult, curOff, curFlipZ, curStickiness);
+    syncPresetDropdownSelection(curMult, curOff, curFlipZ, curStickiness);
   }
 }
 
@@ -140,8 +149,30 @@ function updateOffset(axis, value, syncSlider = false, autoSave = true) {
     const curMult = getCurrentMultiplierValues();
     const curOff = getCurrentOffsetValues();
     const curFlipZ = getFlipZValue();
-    presetManager.saveActiveState(curMult, curOff, curFlipZ);
-    syncPresetDropdownSelection(curMult, curOff, curFlipZ);
+    const curStickiness = getCurrentStickinessValue();
+    presetManager.saveActiveState(curMult, curOff, curFlipZ, curStickiness);
+    syncPresetDropdownSelection(curMult, curOff, curFlipZ, curStickiness);
+  }
+}
+
+function updateStickiness(value, syncSlider = false, autoSave = true) {
+  const frames = Math.max(0, Math.min(30, Math.round(parseFloat(value) || 0)));
+  app.setStickiness(frames);
+
+  if (valStickiness) {
+    valStickiness.textContent = `${frames}f`;
+    valStickiness.title = `${frames} frames (~${Math.round(frames * 16.7)}ms)`;
+  }
+  if (syncSlider && sliderStickiness) {
+    sliderStickiness.value = frames;
+  }
+
+  if (autoSave) {
+    const curMult = getCurrentMultiplierValues();
+    const curOff = getCurrentOffsetValues();
+    const curFlipZ = getFlipZValue();
+    presetManager.saveActiveState(curMult, curOff, curFlipZ, frames);
+    syncPresetDropdownSelection(curMult, curOff, curFlipZ, frames);
   }
 }
 
@@ -186,9 +217,10 @@ function updateDeleteButtonVisibility() {
   }
 }
 
-function syncPresetDropdownSelection(values, offsets, flipZ = null) {
+function syncPresetDropdownSelection(values, offsets, flipZ = null, stickiness = null) {
   const currentFlipZ = flipZ !== null ? flipZ : getFlipZValue();
-  const matchingId = presetManager.findMatchingPresetId(values, offsets, currentFlipZ);
+  const currentStickiness = stickiness !== null ? stickiness : getCurrentStickinessValue();
+  const matchingId = presetManager.findMatchingPresetId(values, offsets, currentFlipZ, currentStickiness);
   if (matchingId) {
     if (presetSelect) presetSelect.value = matchingId;
   } else {
@@ -224,12 +256,16 @@ function applyPresetById(presetId) {
   updateOffset('y', offsets.y, true, false);
   updateOffset('z', offsets.z, true, false);
 
+  // Stickiness
+  const stickiness = typeof preset.stickiness === 'number' ? preset.stickiness : 8;
+  updateStickiness(stickiness, true, false);
+
   // Flip Z
   const flipZ = Boolean(preset.flipZ);
   if (flipZCheckbox) flipZCheckbox.checked = flipZ;
   app.setFlipZ(flipZ);
 
-  presetManager.saveActiveState(preset.values, offsets, flipZ);
+  presetManager.saveActiveState(preset.values, offsets, flipZ, stickiness);
   if (presetSelect) presetSelect.value = preset.id;
   updateDeleteButtonVisibility();
 }
@@ -250,14 +286,15 @@ if (savePresetBtn) {
     const curMult = getCurrentMultiplierValues();
     const curOff = getCurrentOffsetValues();
     const curFlipZ = getFlipZValue();
+    const curStickiness = getCurrentStickinessValue();
     const defaultName = `Preset ${presetManager.customPresets.length + 1}`;
     const name = window.prompt(
-      `Save current calibration as preset:\nMultipliers: (${curMult.x}x, ${curMult.y}x, ${curMult.z}x)\nOffsets: (${curOff.x}m, ${curOff.y}m, ${curOff.z}m)\nFlip Z: ${curFlipZ ? 'Yes' : 'No'}`,
+      `Save current calibration as preset:\nMultipliers: (${curMult.x}x, ${curMult.y}x, ${curMult.z}x)\nOffsets: (${curOff.x}m, ${curOff.y}m, ${curOff.z}m)\nFlip Z: ${curFlipZ ? 'Yes' : 'No'}\nStickiness: ${curStickiness} frames`,
       defaultName
     );
 
     if (name !== null && name.trim()) {
-      const newPreset = presetManager.addPreset(name.trim(), curMult, curOff, curFlipZ);
+      const newPreset = presetManager.addPreset(name.trim(), curMult, curOff, curFlipZ, curStickiness);
       renderPresetDropdown(newPreset.id);
       applyPresetById(newPreset.id);
     }
@@ -295,6 +332,11 @@ if (offsetSliderX && offsetSliderY && offsetSliderZ) {
   offsetSliderZ.addEventListener('input', (e) => updateOffset('z', e.target.value));
 }
 
+// Stickiness slider input event listener
+if (sliderStickiness) {
+  sliderStickiness.addEventListener('input', (e) => updateStickiness(e.target.value));
+}
+
 // Flip Z checkbox change handler
 if (flipZCheckbox) {
   flipZCheckbox.addEventListener('change', (e) => {
@@ -302,12 +344,13 @@ if (flipZCheckbox) {
     app.setFlipZ(isChecked);
     const curMult = getCurrentMultiplierValues();
     const curOff = getCurrentOffsetValues();
-    presetManager.saveActiveState(curMult, curOff, isChecked);
-    syncPresetDropdownSelection(curMult, curOff, isChecked);
+    const curStickiness = getCurrentStickinessValue();
+    presetManager.saveActiveState(curMult, curOff, isChecked, curStickiness);
+    syncPresetDropdownSelection(curMult, curOff, isChecked, curStickiness);
   });
 }
 
-// Reset button handler (reverts to 1.0x default multipliers, 0.0m offsets, and unflipped Z)
+// Reset button handler (reverts to 1.0x default multipliers, 0.0m offsets, 8f stickiness, and unflipped Z)
 if (resetMultipliersBtn) {
   resetMultipliersBtn.addEventListener('click', () => {
     applyPresetById('default');
@@ -323,11 +366,13 @@ if (savedActive) {
   updateOffset('x', savedActive.offsets.x, true, false);
   updateOffset('y', savedActive.offsets.y, true, false);
   updateOffset('z', savedActive.offsets.z, true, false);
+  const stickiness = typeof savedActive.stickiness === 'number' ? savedActive.stickiness : 8;
+  updateStickiness(stickiness, true, false);
   const flipZ = Boolean(savedActive.flipZ);
   if (flipZCheckbox) flipZCheckbox.checked = flipZ;
   app.setFlipZ(flipZ);
   renderPresetDropdown();
-  syncPresetDropdownSelection(savedActive.values, savedActive.offsets, flipZ);
+  syncPresetDropdownSelection(savedActive.values, savedActive.offsets, flipZ, stickiness);
 } else {
   renderPresetDropdown('default');
   applyPresetById('default');

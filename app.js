@@ -64,6 +64,9 @@ export class App {
       z: 1.0,
     };
 
+    // Grab stickiness (grace frames after un-grab detected)
+    this.stickiness = 8;
+
     // Hand position baseline offsets (in world units/meters)
     this.offsets = {
       x: 0.0,
@@ -231,6 +234,7 @@ export class App {
       name: 'Light Cube',
       weightType: 'light',
       spawnPos: new THREE.Vector3(-0.65, 1.2, 0),
+      ungrabGraceFrames: this.stickiness,
     });
 
     this.normalCube = new InteractiveCube({
@@ -241,6 +245,7 @@ export class App {
       name: 'Normal Cube',
       weightType: 'normal',
       spawnPos: new THREE.Vector3(0.0, 1.2, 0),
+      ungrabGraceFrames: this.stickiness,
     });
 
     this.heavyCube = new InteractiveCube({
@@ -251,6 +256,7 @@ export class App {
       name: 'Heavy Cube',
       weightType: 'heavy',
       spawnPos: new THREE.Vector3(0.65, 1.2, 0),
+      ungrabGraceFrames: this.stickiness,
     });
 
     this.cubes = [this.lightCube, this.normalCube, this.heavyCube];
@@ -634,6 +640,27 @@ export class App {
    */
   setFlipZ(flip) {
     this.flipZ = Boolean(flip);
+  }
+
+  /**
+   * Set grab stickiness (grace frames before releasing on un-grab).
+   * @param {number} frames Number of frames (0 = immediate release / no stickiness)
+   */
+  setStickiness(frames) {
+    this.stickiness = Math.max(0, Math.round(Number(frames) || 0));
+    if (this.cubes) {
+      for (let i = 0; i < this.cubes.length; i++) {
+        this.cubes[i].setUngrabGraceFrames(this.stickiness);
+      }
+    }
+  }
+
+  /**
+   * Get current stickiness in frames.
+   * @returns {number}
+   */
+  getStickiness() {
+    return this.stickiness;
   }
 
   /**

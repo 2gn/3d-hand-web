@@ -182,6 +182,9 @@
       .axis-z {
         color: #a855f7;
       }
+      .axis-s {
+        color: #f43f5e;
+      }
       .axis-slider {
         flex: 1;
         -webkit-appearance: none;
@@ -402,6 +405,13 @@
           <span class="axis-label axis-z">Z</span>
           <input type="range" id="offset-slider-z" class="axis-slider offset-slider" min="-2.0" max="2.0" step="0.05" value="0.0" />
           <span id="offset-val-z" class="axis-val">+0.0m</span>
+        </div>
+
+        <div class="section-subtitle">Grab Stickiness</div>
+        <div class="slider-row">
+          <span class="axis-label axis-s" title="Grab Stickiness (frames)">S</span>
+          <input type="range" id="slider-stickiness" class="axis-slider" min="0" max="30" step="1" value="8" title="Frames to hold grab after un-grabbing is detected" />
+          <span id="val-stickiness" class="axis-val" title="8 frames (~133ms)">8f</span>
         </div>
 
         <div class="checkbox-row">

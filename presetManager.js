@@ -12,6 +12,7 @@ export const DEFAULT_PRESETS = Object.freeze([
     values: { x: 1.0, y: 1.0, z: 1.0 },
     offsets: { x: 0.0, y: 0.0, z: 0.0 },
     flipZ: false,
+    stickiness: 8,
   },
   {
     id: 'firstperson',
@@ -19,6 +20,7 @@ export const DEFAULT_PRESETS = Object.freeze([
     values: { x: 1.2, y: 1.2, z: 1.8 },
     offsets: { x: 0.0, y: -0.2, z: -0.2 },
     flipZ: true,
+    stickiness: 8,
   },
   {
     id: 'subtle',
@@ -26,6 +28,7 @@ export const DEFAULT_PRESETS = Object.freeze([
     values: { x: 0.6, y: 0.6, z: 0.6 },
     offsets: { x: 0.0, y: 0.0, z: 0.0 },
     flipZ: false,
+    stickiness: 8,
   },
   {
     id: 'reach',
@@ -33,6 +36,7 @@ export const DEFAULT_PRESETS = Object.freeze([
     values: { x: 2.0, y: 2.0, z: 2.0 },
     offsets: { x: 0.0, y: 0.0, z: 0.0 },
     flipZ: false,
+    stickiness: 8,
   },
   {
     id: 'lowdesk',
@@ -40,6 +44,7 @@ export const DEFAULT_PRESETS = Object.freeze([
     values: { x: 1.5, y: 1.6, z: 1.5 },
     offsets: { x: 0.0, y: -0.35, z: 0.2 },
     flipZ: false,
+    stickiness: 8,
   },
   {
     id: 'zboost',
@@ -47,6 +52,7 @@ export const DEFAULT_PRESETS = Object.freeze([
     values: { x: 1.2, y: 1.2, z: 3.0 },
     offsets: { x: 0.0, y: 0.0, z: 0.25 },
     flipZ: false,
+    stickiness: 8,
   },
 ]);
 
@@ -102,6 +108,7 @@ export class PresetManager {
             values: parsed.values,
             offsets: parsed.offsets || { x: 0.0, y: 0.0, z: 0.0 },
             flipZ: Boolean(parsed.flipZ),
+            stickiness: typeof parsed.stickiness === 'number' ? parsed.stickiness : 8,
           };
         } else if (typeof parsed?.x === 'number') {
           // Legacy format migration
@@ -109,6 +116,7 @@ export class PresetManager {
             values: parsed,
             offsets: { x: 0.0, y: 0.0, z: 0.0 },
             flipZ: false,
+            stickiness: 8,
           };
         }
       }
@@ -123,8 +131,9 @@ export class PresetManager {
    * @param {{x: number, y: number, z: number}} values Multipliers
    * @param {{x: number, y: number, z: number}} offsets Baseline offsets
    * @param {boolean} [flipZ=false]
+   * @param {number} [stickiness=8]
    */
-  saveActiveState(values, offsets, flipZ = false) {
+  saveActiveState(values, offsets, flipZ = false, stickiness = 8) {
     try {
       localStorage.setItem(
         ACTIVE_KEY,
@@ -132,6 +141,7 @@ export class PresetManager {
           values,
           offsets: offsets || { x: 0.0, y: 0.0, z: 0.0 },
           flipZ: Boolean(flipZ),
+          stickiness: typeof stickiness === 'number' ? stickiness : 8,
         })
       );
     } catch (e) {
@@ -145,9 +155,10 @@ export class PresetManager {
    * @param {{x: number, y: number, z: number}} values
    * @param {{x: number, y: number, z: number}} offsets
    * @param {boolean} [flipZ=false]
+   * @param {number} [stickiness=8]
    * @returns {Object}
    */
-  addPreset(name, values, offsets = { x: 0, y: 0, z: 0 }, flipZ = false) {
+  addPreset(name, values, offsets = { x: 0, y: 0, z: 0 }, flipZ = false, stickiness = 8) {
     const cleanName = (name || '').trim() || `Preset ${this.customPresets.length + 1}`;
     const newPreset = {
       id: 'custom_' + Date.now(),
@@ -163,6 +174,7 @@ export class PresetManager {
         z: Math.round((offsets.z || 0) * 100) / 100,
       },
       flipZ: Boolean(flipZ),
+      stickiness: typeof stickiness === 'number' ? stickiness : 8,
     };
     this.customPresets.push(newPreset);
     this.saveCustomPresets();
@@ -196,9 +208,10 @@ export class PresetManager {
    * @param {{x: number, y: number, z: number}} values
    * @param {{x: number, y: number, z: number}} [offsets]
    * @param {boolean} [flipZ]
+   * @param {number} [stickiness]
    * @returns {string|null} ID of matching preset or null
    */
-  findMatchingPresetId(values, offsets = null, flipZ = null) {
+  findMatchingPresetId(values, offsets = null, flipZ = null, stickiness = null) {
     const match = (p) => {
       const matchValues =
         Math.abs(p.values.x - values.x) < 0.05 &&
@@ -218,6 +231,11 @@ export class PresetManager {
 
       if (flipZ !== null) {
         if (Boolean(p.flipZ) !== Boolean(flipZ)) return false;
+      }
+
+      if (stickiness !== null) {
+        const pStickiness = typeof p.stickiness === 'number' ? p.stickiness : 8;
+        if (Math.abs(pStickiness - stickiness) > 0.5) return false;
       }
 
       return true;

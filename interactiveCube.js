@@ -363,6 +363,14 @@ export class InteractiveCube {
   }
 
   /**
+   * Set the sticky grace frames for releasing after un-grabbing is detected.
+   * @param {number} frames Number of frames (0 = immediate release / no stickiness)
+   */
+  setUngrabGraceFrames(frames) {
+    this.ungrabGraceFrames = Math.max(0, Math.round(Number(frames) || 0));
+  }
+
+  /**
    * Update cube state while being actively held by a hand.
    * @private
    */
@@ -377,10 +385,14 @@ export class InteractiveCube {
       return;
     }
 
-    // If hand released grip (opened fingers), keep the cube grabbed for a few frames (sticky grab)
+    // If hand released grip (opened fingers), keep the cube grabbed for grace frames (sticky grab)
     if (!this.grabbedByHand.isGripped) {
+      if (this.ungrabGraceFrames <= 0) {
+        this.release();
+        return;
+      }
       this._ungrabFrames++;
-      if (this._ungrabFrames > this.ungrabGraceFrames) {
+      if (this._ungrabFrames >= this.ungrabGraceFrames) {
         this.release();
         return;
       }
