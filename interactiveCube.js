@@ -66,6 +66,7 @@ export class InteractiveCube {
 
     this.floorY = options.floorY ?? 0;
     this.grabRadius = options.grabRadius ?? 0.45;
+    this.ungrabGraceFrames = options.ungrabGraceFrames ?? 8;
 
     // Position state
     this.position = this.spawnPos.clone();
@@ -77,6 +78,7 @@ export class InteractiveCube {
     this.grabOffset = new THREE.Vector3(0, 0, 0);
     this._lastGraspPos = new THREE.Vector3(0, 0, 0);
     this._smoothedHandVel = new THREE.Vector3(0, 0, 0);
+    this._ungrabFrames = 0;
 
     // Visual theme colors based on weightType
     const themeColors = {
@@ -313,6 +315,7 @@ export class InteractiveCube {
     this.grabOffset.copy(this.position).sub(graspPoint);
     this._lastGraspPos.copy(graspPoint);
     this._smoothedHandVel.set(0, 0, 0);
+    this._ungrabFrames = 0;
   }
 
   /**
@@ -327,6 +330,7 @@ export class InteractiveCube {
 
     this.isGrabbed = false;
     this.grabbedByHand = null;
+    this._ungrabFrames = 0;
 
     // Switch Rapier body back to dynamic simulation
     if (this.rigidBody && this.RAPIER) {
@@ -373,10 +377,15 @@ export class InteractiveCube {
       return;
     }
 
-    // If hand released grip (opened fingers), release the cube
+    // If hand released grip (opened fingers), keep the cube grabbed for a few frames (sticky grab)
     if (!this.grabbedByHand.isGripped) {
-      this.release();
-      return;
+      this._ungrabFrames++;
+      if (this._ungrabFrames > this.ungrabGraceFrames) {
+        this.release();
+        return;
+      }
+    } else {
+      this._ungrabFrames = 0;
     }
 
     const currentGraspPoint =
@@ -467,6 +476,7 @@ export class InteractiveCube {
     }
     this.isGrabbed = false;
     this.grabbedByHand = null;
+    this._ungrabFrames = 0;
 
     if (this.rigidBody && this.RAPIER) {
       this.rigidBody.setBodyType(this.RAPIER.RigidBodyType.Dynamic, true);
