@@ -18,6 +18,7 @@ export class InteractiveCube {
    * @param {number} [options.size] Cube side length in world units
    * @param {number} [options.yMultiplier] Hand Y movement multiplier when held
    * @param {number} [options.grabRadius=0.45] Proximity radius to grab
+   * @param {THREE.Texture|string|null} [options.texture=null] Optional surface texture or texture URL
    */
   constructor(options = {}) {
     this.scene = options.scene;
@@ -100,6 +101,8 @@ export class InteractiveCube {
     };
 
     this.colors = options.colors ?? (themeColors[this.weightType] || themeColors.normal);
+    this._ownsTexture = typeof options.texture === 'string';
+    this.texture = this._resolveTexture(options.texture ?? null);
 
     // 1. Create Three.js Visual Mesh
     this._createMesh();
@@ -149,6 +152,11 @@ export class InteractiveCube {
       };
       edgeColor = 0x94a3b8;
       edgeOpacity = 0.7;
+    }
+
+    if (this.texture) {
+      materialOptions.map = this.texture;
+      materialOptions.color = 0xffffff;
     }
 
     this.material = new THREE.MeshStandardMaterial(materialOptions);
@@ -229,6 +237,19 @@ export class InteractiveCube {
 
     // Grasp volume center (midpoint between palm and curling fingertips)
     return pPalm.add(pFingers).multiplyScalar(0.5);
+  }
+
+  /**
+   * Check whether the given hand is within grab range of this cube.
+   * @param {Object} handMesh Hand mesh group with extrapolator
+   * @returns {boolean}
+   */
+  isHandInGrabRange(handMesh) {
+    if (this.isGrabbed || !handMesh?.group?.visible || !handMesh.extrapolator?.active) {
+      return false;
+    }
+    const graspPoint = this.getHandGraspCenter(handMesh);
+    return Boolean(graspPoint && graspPoint.distanceTo(this.position) <= this.grabRadius);
   }
 
   /**
@@ -371,6 +392,40 @@ export class InteractiveCube {
   }
 
   /**
+   * Resolve a texture input (THREE.Texture, URL string, or null) into a THREE.Texture or null.
+   * @param {THREE.Texture|string|null} texture
+   * @returns {THREE.Texture|null}
+   * @private
+   */
+  _resolveTexture(texture) {
+    if (!texture) return null;
+    if (typeof texture === 'string') {
+      const loaded = new THREE.TextureLoader().load(texture);
+      loaded.colorSpace = THREE.SRGBColorSpace;
+      return loaded;
+    }
+    return texture;
+  }
+
+  /**
+   * Set or clear the cube's surface texture.
+   * @param {THREE.Texture|string|null} texture Three.js texture, URL string, or null to clear
+   */
+  setTexture(texture) {
+    if (this._ownsTexture && this.texture) {
+      this.texture.dispose();
+    }
+    this._ownsTexture = typeof texture === 'string';
+    this.texture = this._resolveTexture(texture ?? null);
+
+    if (this.material) {
+      this.material.map = this.texture;
+      this.material.needsUpdate = true;
+      this._updateVisuals();
+    }
+  }
+
+  /**
    * Update cube state while being actively held by a hand.
    * @private
    */
@@ -436,43 +491,29 @@ export class InteractiveCube {
   }
 
   /**
-   * Update materials and emissive cues based on interaction state.
+   * Update cube materials based on texture and weight type.
    * @private
    */
   _updateVisuals() {
     if (!this.material || !this.edgesMaterial) return;
 
-    if (this.isGrabbed) {
-      this.material.color.setHex(this.colors.grabbed);
-      this.material.emissive.setHex(this.colors.grabbed);
-      this.material.emissiveIntensity = 0.45;
-      this.edgesMaterial.color.setHex(0xffffff);
-      this.edgesMaterial.opacity = 0.9;
-    } else if (this.isHovered) {
-      this.material.color.setHex(this.colors.hovered);
-      this.material.emissive.setHex(this.colors.hovered);
-      this.material.emissiveIntensity = 0.25;
-      this.edgesMaterial.color.setHex(0xffffff);
-      this.edgesMaterial.opacity = 0.7;
+    this.material.color.setHex(this.texture ? 0xffffff : this.colors.default);
+    if (this.weightType === 'light') {
+      this.material.emissive.setHex(0x0284c7);
+      this.material.emissiveIntensity = 0.1;
     } else {
-      this.material.color.setHex(this.colors.default);
-      if (this.weightType === 'light') {
-        this.material.emissive.setHex(0x0284c7);
-        this.material.emissiveIntensity = 0.1;
-      } else {
-        this.material.emissive.setHex(0x000000);
-        this.material.emissiveIntensity = 0.0;
-      }
-      this.edgesMaterial.color.setHex(
-        this.weightType === 'light'
-          ? 0xbae6fd
-          : this.weightType === 'heavy'
-          ? 0x94a3b8
-          : 0xffffff
-      );
-      this.edgesMaterial.opacity =
-        this.weightType === 'light' ? 0.6 : this.weightType === 'heavy' ? 0.7 : 0.4;
+      this.material.emissive.setHex(0x000000);
+      this.material.emissiveIntensity = 0.0;
     }
+    this.edgesMaterial.color.setHex(
+      this.weightType === 'light'
+        ? 0xbae6fd
+        : this.weightType === 'heavy'
+        ? 0x94a3b8
+        : 0xffffff
+    );
+    this.edgesMaterial.opacity =
+      this.weightType === 'light' ? 0.6 : this.weightType === 'heavy' ? 0.7 : 0.4;
   }
 
   /**
@@ -512,6 +553,10 @@ export class InteractiveCube {
       this.world.removeRigidBody(this.rigidBody);
       this.rigidBody = null;
       this.collider = null;
+    }
+    if (this._ownsTexture && this.texture) {
+      this.texture.dispose();
+      this.texture = null;
     }
     if (this.mesh) {
       this.mesh.geometry.dispose();

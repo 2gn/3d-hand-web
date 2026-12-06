@@ -4,6 +4,9 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { HAND_CONNECTIONS, HAND_LANDMARKS } from './handDetector.js';
 import { HandExtrapolator } from './handExtrapolator.js';
 import { InteractiveCube } from './interactiveCube.js';
+import spongeTextureUrl from './resources/images/sponge.jpg';
+import woodTextureUrl from './resources/images/wood.jpg';
+import metalTextureUrl from './resources/images/metal.png';
 
 // Initialize Rapier WebAssembly physics engine
 await RAPIER.init();
@@ -235,6 +238,7 @@ export class App {
       weightType: 'light',
       spawnPos: new THREE.Vector3(-0.65, 1.2, 0),
       ungrabGraceFrames: this.stickiness,
+      texture: spongeTextureUrl,
     });
 
     this.normalCube = new InteractiveCube({
@@ -246,6 +250,7 @@ export class App {
       weightType: 'normal',
       spawnPos: new THREE.Vector3(0.0, 1.2, 0),
       ungrabGraceFrames: this.stickiness,
+      texture: woodTextureUrl,
     });
 
     this.heavyCube = new InteractiveCube({
@@ -257,6 +262,7 @@ export class App {
       weightType: 'heavy',
       spawnPos: new THREE.Vector3(0.65, 1.2, 0),
       ungrabGraceFrames: this.stickiness,
+      texture: metalTextureUrl,
     });
 
     this.cubes = [this.lightCube, this.normalCube, this.heavyCube];
@@ -319,6 +325,8 @@ export class App {
       extrapolator,
       baseColor: color,
       isGripped: false,
+      canGrab: false,
+      _visualState: 'default',
       grabbedObject: null,
       _grabBaseY: null,
       _grabInputY: null,
@@ -350,20 +358,7 @@ export class App {
       const isGripped = Boolean(hand.grip?.isGripped);
       if (meshGroup.isGripped !== isGripped) {
         meshGroup.isGripped = isGripped;
-        const activeColor = isGripped ? 0xf43f5e : meshGroup.baseColor;
-        meshGroup.joints.forEach((joint) => {
-          joint.material.color.setHex(activeColor);
-          if (isGripped) {
-            joint.material.emissive.setHex(0xf43f5e);
-            joint.material.emissiveIntensity = 0.4;
-          } else {
-            joint.material.emissive.setHex(0x000000);
-            joint.material.emissiveIntensity = 0.0;
-          }
-        });
-        meshGroup.bones.forEach((bone) => {
-          bone.material.color.setHex(activeColor);
-        });
+        this._updateHandVisuals(meshGroup);
       }
 
       // Use worldLandmarks (metric coordinates in meters), fallback to normalized landmarks
@@ -485,6 +480,45 @@ export class App {
   }
 
   /**
+   * Update hand joint and bone colors based on grip and grabbable cube proximity.
+   * @param {Object} meshGroup Hand mesh group
+   * @private
+   */
+  _updateHandVisuals(meshGroup) {
+    const nextState = meshGroup.isGripped
+      ? 'gripped'
+      : meshGroup.canGrab
+      ? 'grabbable'
+      : 'default';
+    if (meshGroup._visualState === nextState) return;
+    meshGroup._visualState = nextState;
+
+    const activeColor =
+      nextState === 'gripped'
+        ? 0xf43f5e
+        : nextState === 'grabbable'
+        ? 0x22c55e
+        : meshGroup.baseColor;
+    const emissiveColor =
+      nextState === 'gripped'
+        ? 0xf43f5e
+        : nextState === 'grabbable'
+        ? 0x22c55e
+        : 0x000000;
+    const emissiveIntensity =
+      nextState === 'gripped' ? 0.4 : nextState === 'grabbable' ? 0.3 : 0.0;
+
+    meshGroup.joints.forEach((joint) => {
+      joint.material.color.setHex(activeColor);
+      joint.material.emissive.setHex(emissiveColor);
+      joint.material.emissiveIntensity = emissiveIntensity;
+    });
+    meshGroup.bones.forEach((bone) => {
+      bone.material.color.setHex(activeColor);
+    });
+  }
+
+  /**
    * Frame update logic: updates controls, animations, and dynamic state.
    * Runs on every Three.js render frame (60+ FPS) to perform damped extrapolation
    * between the ~30 FPS webcam inference updates for all 21 landmarks and bones,
@@ -510,6 +544,15 @@ export class App {
     // Update all 3 interactive cubes & hand grab/release interactions
     for (let c = 0; c < this.cubes.length; c++) {
       this.cubes[c].update(deltaTime, this.handMeshes);
+    }
+
+    // Update hand colors based on grip and grabbable proximity
+    for (let i = 0; i < this.handMeshes.length; i++) {
+      const meshGroup = this.handMeshes[i];
+      meshGroup.canGrab =
+        !meshGroup.grabbedObject &&
+        this.cubes.some((cube) => cube.isHandInGrabRange(meshGroup));
+      this._updateHandVisuals(meshGroup);
     }
 
     // Determine aggregate human-readable cube state
