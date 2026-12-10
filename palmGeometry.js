@@ -441,20 +441,86 @@ export function estimatePalmDirection(
 }
 
 /**
+ * Lightweight 1€ Filter (One Euro Filter) for low-jitter, low-latency signal smoothing.
+ */
+export class OneEuroFilter {
+  /**
+   * @param {Object} [options]
+   * @param {number} [options.minCutoff=1.2] Minimum cutoff frequency in Hz (lower = smoother when static)
+   * @param {number} [options.beta=1.5] Speed coefficient (higher = less lag during fast movement)
+   * @param {number} [options.dCutoff=1.0] Cutoff frequency for derivative in Hz
+   */
+  constructor({ minCutoff = 1.2, beta = 1.5, dCutoff = 1.0 } = {}) {
+    this.minCutoff = minCutoff;
+    this.beta = beta;
+    this.dCutoff = dCutoff;
+    this.xPrev = null;
+    this.dxPrev = 0;
+    this.lastTime = null;
+  }
+
+  _smoothingFactor(te, cutoff) {
+    const r = 2 * Math.PI * cutoff * te;
+    return r / (r + 1);
+  }
+
+  /**
+   * Filter a scalar sample at the given timestamp (ms).
+   * @param {number} x Raw value
+   * @param {number} [timestamp=performance.now()] Timestamp in milliseconds
+   * @returns {number} Filtered value
+   */
+  filter(x, timestamp = performance.now()) {
+    if (this.lastTime === null || this.xPrev === null) {
+      this.xPrev = x;
+      this.dxPrev = 0;
+      this.lastTime = timestamp;
+      return x;
+    }
+
+    const dtMs = timestamp - this.lastTime;
+    const te = dtMs > 0 ? Math.max(1e-4, dtMs / 1000) : 1 / 60;
+
+    const dx = (x - this.xPrev) / te;
+    const alphaD = this._smoothingFactor(te, this.dCutoff);
+    const edx = this.dxPrev + alphaD * (dx - this.dxPrev);
+
+    const cutoff = this.minCutoff + this.beta * Math.abs(edx);
+    const alpha = this._smoothingFactor(te, cutoff);
+    const xFiltered = this.xPrev + alpha * (x - this.xPrev);
+
+    this.xPrev = xFiltered;
+    this.dxPrev = edx;
+    this.lastTime = timestamp;
+    return xFiltered;
+  }
+
+  reset() {
+    this.xPrev = null;
+    this.dxPrev = 0;
+    this.lastTime = null;
+  }
+}
+
+/**
  * Detect whether the hand is pinching (thumb touching index finger) using a
- * blended distance between THUMB_TIP (4)/INDEX_FINGER_TIP (8) and their adjacent
- * inner joints THUMB_IP (3)/INDEX_FINGER_DIP (7), normalized against the rigid
- * central palm axis WRIST (0) to MIDDLE_FINGER_MCP (9).
+ * blended 3D distance (THUMB_TIP(4)/INDEX_FINGER_TIP(8) + THUMB_IP(3)/INDEX_FINGER_DIP(7))
+ * normalized against WRIST(0)–MIDDLE_FINGER_MCP(9), combined with index finger
+ * curl angle (dot products of PIP-MCP, DIP-PIP, TIP-DIP) and smoothed with a 1€ Filter.
  *
  * @param {Array<{x: number, y: number, z?: number}>} landmarks Normalized landmarks
  * @param {Array<{x: number, y: number, z?: number}>} [worldLandmarks] Metric 3D landmarks
- * @param {Map} [smoothedGrips] State cache for exponential smoothing and hysteresis
+ * @param {Map} [smoothedGrips] State cache holding per-hand OneEuroFilter and hysteresis state
  * @param {string|number} [handKey] Hand identity key
  * @param {Object} [options]
  * @param {number} [options.pinchThreshold=0.44] Normalized ratio threshold to enter pinched state
  * @param {number} [options.releaseThreshold=0.56] Normalized ratio threshold to exit pinched state
- * @param {number} [options.gripSmoothingAlpha=0.45] Exponential smoothing alpha (0-1)
+ * @param {number} [options.minCutoff=1.2] 1€ Filter minimum cutoff (Hz)
+ * @param {number} [options.beta=1.5] 1€ Filter speed coefficient
+ * @param {number} [options.dCutoff=1.0] 1€ Filter derivative cutoff (Hz)
  * @param {number} [options.tipWeight=0.7] Weight for fingertip distance vs inner joint distance
+ * @param {number} [options.distanceWeight=0.7] Weight for 3D distance ratio vs index curl factor
+ * @param {number} [options.timestamp=performance.now()] Frame timestamp in ms
  * @returns {{
  *   isGripped: boolean,
  *   isPinched: boolean,
@@ -462,6 +528,7 @@ export function estimatePalmDirection(
  *   ratio: number,
  *   rawRatio: number,
  *   pinchDistance: number,
+ *   curlAngleFactor: number,
  *   score: number,
  *   fingers: Object
  * }}
@@ -476,8 +543,12 @@ export function estimateGrip(
   const {
     pinchThreshold = 0.44,
     releaseThreshold = 0.56,
-    gripSmoothingAlpha = 0.45,
+    minCutoff = 1.2,
+    beta = 1.5,
+    dCutoff = 1.0,
     tipWeight = 0.7,
+    distanceWeight = 0.7,
+    timestamp = performance.now(),
   } = options;
 
   const pts = worldLandmarks && worldLandmarks.length === 21 ? worldLandmarks : landmarks;
@@ -489,16 +560,40 @@ export function estimateGrip(
       ratio: 0,
       rawRatio: 0,
       pinchDistance: 0,
+      curlAngleFactor: 0,
       score: 0,
       fingers: {},
     };
   }
 
-  const dist3D = (a, b) => {
+  const dist3D = (a, b, zWeight = 1.0) => {
     const dx = a.x - b.x;
     const dy = a.y - b.y;
-    const dz = (a.z || 0) - (b.z || 0);
+    const dz = ((a.z || 0) - (b.z || 0)) * zWeight;
     return Math.hypot(dx, dy, dz);
+  };
+
+  const normalizeVec = (a, b) => {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const dz = (b.z || 0) - (a.z || 0);
+    const len = Math.hypot(dx, dy, dz) || 1;
+    return { x: dx / len, y: dy / len, z: dz / len };
+  };
+
+  const dot3D = (u, v) => Math.max(-1, Math.min(1, u.x * v.x + u.y * v.y + u.z * v.z));
+
+  const computeFingerCurl = (mcpIdx, pipIdx, dipIdx, tipIdx) => {
+    if (pts.length <= tipIdx) {
+      return { openness: 1, ratio: 1 };
+    }
+    const v1 = normalizeVec(pts[mcpIdx], pts[pipIdx]);
+    const v2 = normalizeVec(pts[pipIdx], pts[dipIdx]);
+    const v3 = normalizeVec(pts[dipIdx], pts[tipIdx]);
+    const avgDot = (dot3D(v1, v2) + dot3D(v2, v3)) * 0.5;
+    // Map avgDot (~0.35 curled -> ~0.98 straight) to distance-equivalent ratio [0.15, 1.0]
+    const openness = Math.max(0, Math.min(1, (avgDot - 0.35) / (0.98 - 0.35)));
+    return { openness, ratio: 0.15 + openness * 0.85 };
   };
 
   const wrist = pts[HAND_LANDMARKS.WRIST];
@@ -508,24 +603,63 @@ export function estimateGrip(
   const indexDip = pts[HAND_LANDMARKS.INDEX_FINGER_DIP];
   const indexTip = pts[HAND_LANDMARKS.INDEX_FINGER_TIP];
 
-  // Rigid central palm baseline (WRIST -> MIDDLE_FINGER_MCP) resists warping under tilt
+  // 1. Rigid central palm baseline (WRIST -> MIDDLE_FINGER_MCP)
   const palmScale = Math.max(dist3D(wrist, middleMcp), 0.0001);
 
-  // Blend fingertip distance (4-8) with adjacent inner joints (3-7) to stabilize against tip occlusion
-  const tipDistance = dist3D(thumbTip, indexTip);
-  const innerDistance = dist3D(thumbIp, indexDip);
+  // Blend fingertip distance (4-8) with adjacent inner joints (3-7), downweighting noisy Z-depth (0.25x)
+  const tipDistance = dist3D(thumbTip, indexTip, 0.25);
+  const innerDistance = dist3D(thumbIp, indexDip, 0.25);
   const pinchDistance = tipWeight * tipDistance + (1 - tipWeight) * innerDistance;
-  const rawRatio = pinchDistance / palmScale;
+  const distanceRatio = pinchDistance / palmScale;
 
+  // 2. Finger curl angles via dot products of normalized bone vectors
+  const indexCurl = computeFingerCurl(
+    HAND_LANDMARKS.INDEX_FINGER_MCP,
+    HAND_LANDMARKS.INDEX_FINGER_PIP,
+    HAND_LANDMARKS.INDEX_FINGER_DIP,
+    HAND_LANDMARKS.INDEX_FINGER_TIP
+  );
+  const middleCurl = computeFingerCurl(
+    HAND_LANDMARKS.MIDDLE_FINGER_MCP,
+    HAND_LANDMARKS.MIDDLE_FINGER_PIP,
+    HAND_LANDMARKS.MIDDLE_FINGER_DIP,
+    HAND_LANDMARKS.MIDDLE_FINGER_TIP
+  );
+  const ringCurl = computeFingerCurl(
+    HAND_LANDMARKS.RING_FINGER_MCP,
+    HAND_LANDMARKS.RING_FINGER_PIP,
+    HAND_LANDMARKS.RING_FINGER_DIP,
+    HAND_LANDMARKS.RING_FINGER_TIP
+  );
+  const pinkyCurl = computeFingerCurl(
+    HAND_LANDMARKS.PINKY_MCP,
+    HAND_LANDMARKS.PINKY_PIP,
+    HAND_LANDMARKS.PINKY_DIP,
+    HAND_LANDMARKS.PINKY_TIP
+  );
+
+  const fistCurlRatio = (middleCurl.ratio + ringCurl.ratio + pinkyCurl.ratio) / 3;
+  const fistSignal = 0.25 * indexCurl.ratio + 0.75 * fistCurlRatio;
+  const pinchSignal = distanceWeight * distanceRatio + (1 - distanceWeight) * indexCurl.ratio;
+
+  // Trigger grab via either thumb-index pinch OR natural multi-finger curl/fist
+  const rawRatio = Math.min(pinchSignal, fistSignal);
+  const curlOpenness = indexCurl.openness;
+
+  // 3. Smooth with per-hand 1€ Filter
   let smoothedRatio = rawRatio;
   let wasGripped = false;
+  let filterInstance = null;
 
   if (smoothedGrips && handKey !== null) {
     const prev = smoothedGrips.get(handKey);
     if (prev !== undefined) {
-      smoothedRatio = prev.smoothedRatio * (1 - gripSmoothingAlpha) + rawRatio * gripSmoothingAlpha;
+      filterInstance = prev.filter;
       wasGripped = prev.isGripped;
+    } else {
+      filterInstance = new OneEuroFilter({ minCutoff, beta, dCutoff });
     }
+    smoothedRatio = filterInstance.filter(rawRatio, timestamp);
   }
 
   // Hysteresis debouncing to eliminate flickering around the pinch threshold
@@ -535,6 +669,7 @@ export function estimateGrip(
 
   if (smoothedGrips && handKey !== null) {
     smoothedGrips.set(handKey, {
+      filter: filterInstance,
       smoothedRatio,
       isGripped,
     });
@@ -550,6 +685,7 @@ export function estimateGrip(
     ratio: Math.round(smoothedRatio * 100) / 100,
     rawRatio: Math.round(rawRatio * 100) / 100,
     pinchDistance: Math.round(pinchDistance * 1000) / 1000,
+    curlAngleFactor: Math.round((1 - curlOpenness) * 100) / 100,
     score: Math.round(score * 100) / 100,
     fingers: {
       thumb: {
@@ -558,6 +694,7 @@ export function estimateGrip(
       index: {
         tipToThumbTip: Math.round(pinchDistance * 1000) / 1000,
         knuckleToWrist: Math.round(palmScale * 1000) / 1000,
+        curl: Math.round((1 - curlOpenness) * 100) / 100,
       },
     },
   };

@@ -138,7 +138,8 @@ self.onmessage = async (e) => {
           landmarks,
           worldLandmarks,
           smoothedGrips,
-          handKey
+          handKey,
+          { timestamp }
         );
 
         const palmLandmarks = PALM_LANDMARK_INDICES.map((lmIdx) => ({
