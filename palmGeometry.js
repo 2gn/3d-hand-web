@@ -441,18 +441,20 @@ export function estimatePalmDirection(
 }
 
 /**
- * Detect whether the hand is pinching (thumb tip touching index fingertip) using
- * the normalized 3D distance between THUMB_TIP (4) and INDEX_FINGER_TIP (8)
- * relative to the palm span (WRIST (0) to INDEX_FINGER_MCP (5)).
+ * Detect whether the hand is pinching (thumb touching index finger) using a
+ * blended distance between THUMB_TIP (4)/INDEX_FINGER_TIP (8) and their adjacent
+ * inner joints THUMB_IP (3)/INDEX_FINGER_DIP (7), normalized against the rigid
+ * central palm axis WRIST (0) to MIDDLE_FINGER_MCP (9).
  *
  * @param {Array<{x: number, y: number, z?: number}>} landmarks Normalized landmarks
  * @param {Array<{x: number, y: number, z?: number}>} [worldLandmarks] Metric 3D landmarks
  * @param {Map} [smoothedGrips] State cache for exponential smoothing and hysteresis
  * @param {string|number} [handKey] Hand identity key
  * @param {Object} [options]
- * @param {number} [options.pinchThreshold=0.42] Normalized ratio threshold to enter pinched state
- * @param {number} [options.releaseThreshold=0.55] Normalized ratio threshold to exit pinched state
+ * @param {number} [options.pinchThreshold=0.44] Normalized ratio threshold to enter pinched state
+ * @param {number} [options.releaseThreshold=0.56] Normalized ratio threshold to exit pinched state
  * @param {number} [options.gripSmoothingAlpha=0.45] Exponential smoothing alpha (0-1)
+ * @param {number} [options.tipWeight=0.7] Weight for fingertip distance vs inner joint distance
  * @returns {{
  *   isGripped: boolean,
  *   isPinched: boolean,
@@ -472,13 +474,14 @@ export function estimateGrip(
   options = {}
 ) {
   const {
-    pinchThreshold = 0.42,
-    releaseThreshold = 0.55,
+    pinchThreshold = 0.44,
+    releaseThreshold = 0.56,
     gripSmoothingAlpha = 0.45,
+    tipWeight = 0.7,
   } = options;
 
   const pts = worldLandmarks && worldLandmarks.length === 21 ? worldLandmarks : landmarks;
-  if (!pts || pts.length <= HAND_LANDMARKS.INDEX_FINGER_TIP) {
+  if (!pts || pts.length <= HAND_LANDMARKS.MIDDLE_FINGER_MCP) {
     return {
       isGripped: false,
       isPinched: false,
@@ -499,13 +502,19 @@ export function estimateGrip(
   };
 
   const wrist = pts[HAND_LANDMARKS.WRIST];
+  const middleMcp = pts[HAND_LANDMARKS.MIDDLE_FINGER_MCP];
+  const thumbIp = pts[HAND_LANDMARKS.THUMB_IP];
   const thumbTip = pts[HAND_LANDMARKS.THUMB_TIP];
-  const indexMcp = pts[HAND_LANDMARKS.INDEX_FINGER_MCP];
+  const indexDip = pts[HAND_LANDMARKS.INDEX_FINGER_DIP];
   const indexTip = pts[HAND_LANDMARKS.INDEX_FINGER_TIP];
 
-  // Normalize pinch distance by palm scale (WRIST -> INDEX_FINGER_MCP)
-  const palmScale = Math.max(dist3D(wrist, indexMcp), 0.0001);
-  const pinchDistance = dist3D(thumbTip, indexTip);
+  // Rigid central palm baseline (WRIST -> MIDDLE_FINGER_MCP) resists warping under tilt
+  const palmScale = Math.max(dist3D(wrist, middleMcp), 0.0001);
+
+  // Blend fingertip distance (4-8) with adjacent inner joints (3-7) to stabilize against tip occlusion
+  const tipDistance = dist3D(thumbTip, indexTip);
+  const innerDistance = dist3D(thumbIp, indexDip);
+  const pinchDistance = tipWeight * tipDistance + (1 - tipWeight) * innerDistance;
   const rawRatio = pinchDistance / palmScale;
 
   let smoothedRatio = rawRatio;

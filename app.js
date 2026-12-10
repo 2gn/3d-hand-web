@@ -1,13 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { HAND_LANDMARKS } from './handDetector.js';
 
-const CIRCLE_RADIUS = 0.14;
-const CIRCLE_MIN_TUBE = 0.008;
-const CIRCLE_MAX_TUBE = 0.045;
-const CIRCLE_RADIAL_SEGMENTS = 16;
-const CIRCLE_TUBULAR_SEGMENTS = 48;
+const CIRCLE_MIN_RADIUS = 0.14;
+const CIRCLE_MAX_RADIUS = 0.28;
+const CIRCLE_MIN_THICKNESS = 0.012;
+const CIRCLE_MAX_THICKNESS = 0.08;
+const CIRCLE_SEGMENTS = 48;
 const MIN_PINCH_RATIO = 0.15;
 const MAX_PINCH_RATIO = 1.35;
 const CIRCLE_FORWARD = new THREE.Vector3(0, 0, 1);
@@ -293,19 +292,18 @@ export class App {
     const group = new THREE.Group();
     group.visible = false;
 
-    const circleGeo = new THREE.TorusGeometry(
-      CIRCLE_RADIUS,
-      CIRCLE_MIN_TUBE,
-      CIRCLE_RADIAL_SEGMENTS,
-      CIRCLE_TUBULAR_SEGMENTS
+    const circleGeo = new THREE.RingGeometry(
+      CIRCLE_MIN_RADIUS - CIRCLE_MIN_THICKNESS * 0.5,
+      CIRCLE_MIN_RADIUS + CIRCLE_MIN_THICKNESS * 0.5,
+      CIRCLE_SEGMENTS
     );
-    const circleMat = new THREE.MeshStandardMaterial({
+    const circleMat = new THREE.MeshBasicMaterial({
       color,
-      roughness: 0.3,
-      metalness: 0.4,
+      side: THREE.DoubleSide,
     });
     const circle = new THREE.Mesh(circleGeo, circleMat);
-    circle.castShadow = true;
+    circle.castShadow = false;
+    circle.receiveShadow = false;
     group.add(circle);
 
     const extrapolator = new HandExtrapolator({ landmarkCount: 1 });
@@ -323,9 +321,12 @@ export class App {
       _grabBaseY: null,
       _grabInputY: null,
       _releaseOffsetY: 0,
-      targetTubeRadius: CIRCLE_MIN_TUBE,
-      currentTubeRadius: CIRCLE_MIN_TUBE,
-      _lastBuiltTubeRadius: CIRCLE_MIN_TUBE,
+      targetRadius: CIRCLE_MIN_RADIUS,
+      currentRadius: CIRCLE_MIN_RADIUS,
+      _lastBuiltRadius: CIRCLE_MIN_RADIUS,
+      targetThickness: CIRCLE_MIN_THICKNESS,
+      currentThickness: CIRCLE_MIN_THICKNESS,
+      _lastBuiltThickness: CIRCLE_MIN_THICKNESS,
       targetQuaternion: new THREE.Quaternion(),
     };
   }
@@ -356,10 +357,6 @@ export class App {
         meshGroup.isGripped = isGripped;
         this._updateHandVisuals(meshGroup);
       }
-
-      // Use worldLandmarks (metric coordinates in meters), fallback to normalized landmarks
-      const landmarks = hand.worldLandmarks?.length === 21 ? hand.worldLandmarks : hand.landmarks;
-      const scale = 10;
 
       // Horizontal motion across camera stream (normalized 0..1, mirrored)
       let deltaX = 0;
@@ -410,27 +407,18 @@ export class App {
       }
       const zDepth = 0.0 + this.offsets.z + deltaZ * 3.0 * this.multipliers.z;
 
-      const baseOffset = new THREE.Vector3(xOffset, yElevation, zDepth);
+      const circlePos = new THREE.Vector3(xOffset, yElevation, zDepth);
 
-      // Compute 3D target position for the hand circle (midpoint of thumb tip & index tip)
-      const thumbTip = landmarks[HAND_LANDMARKS.THUMB_TIP];
-      const indexTip = landmarks[HAND_LANDMARKS.INDEX_FINGER_TIP];
-      const midX = (thumbTip.x + indexTip.x) * 0.5;
-      const midY = (thumbTip.y + indexTip.y) * 0.5;
-      const midZ = ((thumbTip.z || 0) + (indexTip.z || 0)) * 0.5;
-      const circlePos = new THREE.Vector3(
-        -midX * scale + baseOffset.x,
-        -midY * scale + baseOffset.y,
-        (this.flipZ ? midZ * scale : -midZ * scale) + baseOffset.z
-      );
-
-      // Map normalized thumb-to-index distance ratio to circle thickness (tube radius)
+      // Map normalized thumb-to-index distance ratio to flat ring size and thickness
       const ratio = hand.grip?.ratio ?? 0.8;
       const t = Math.max(
         0,
         Math.min(1, (ratio - MIN_PINCH_RATIO) / (MAX_PINCH_RATIO - MIN_PINCH_RATIO))
       );
-      meshGroup.targetTubeRadius = CIRCLE_MIN_TUBE + t * (CIRCLE_MAX_TUBE - CIRCLE_MIN_TUBE);
+      meshGroup.targetRadius =
+        CIRCLE_MIN_RADIUS + t * (CIRCLE_MAX_RADIUS - CIRCLE_MIN_RADIUS);
+      meshGroup.targetThickness =
+        CIRCLE_MIN_THICKNESS + t * (CIRCLE_MAX_THICKNESS - CIRCLE_MIN_THICKNESS);
 
       // Orient the ring so its plane is parallel to the palm (align local +Z to palm normal)
       const palmNormal = hand.palm?.normal;
@@ -461,8 +449,10 @@ export class App {
       meshGroup._grabInputY = null;
       meshGroup._releaseOffsetY = 0;
       meshGroup.grabbedObject = null;
-      meshGroup.targetTubeRadius = CIRCLE_MIN_TUBE;
-      meshGroup.currentTubeRadius = CIRCLE_MIN_TUBE;
+      meshGroup.targetRadius = CIRCLE_MIN_RADIUS;
+      meshGroup.currentRadius = CIRCLE_MIN_RADIUS;
+      meshGroup.targetThickness = CIRCLE_MIN_THICKNESS;
+      meshGroup.currentThickness = CIRCLE_MIN_THICKNESS;
       meshGroup.targetQuaternion.identity();
       if (meshGroup.circle) {
         meshGroup.circle.quaternion.identity();
@@ -472,8 +462,6 @@ export class App {
         meshGroup._visualState = 'default';
         if (meshGroup.circle) {
           meshGroup.circle.material.color.setHex(meshGroup.baseColor);
-          meshGroup.circle.material.emissive.setHex(0x000000);
-          meshGroup.circle.material.emissiveIntensity = 0.0;
         }
       }
     });
@@ -520,19 +508,9 @@ export class App {
         : nextState === 'grabbable'
         ? 0x22c55e
         : meshGroup.baseColor;
-    const emissiveColor =
-      nextState === 'gripped'
-        ? 0xf43f5e
-        : nextState === 'grabbable'
-        ? 0x22c55e
-        : 0x000000;
-    const emissiveIntensity =
-      nextState === 'gripped' ? 0.4 : nextState === 'grabbable' ? 0.3 : 0.0;
 
     if (meshGroup.circle) {
       meshGroup.circle.material.color.setHex(activeColor);
-      meshGroup.circle.material.emissive.setHex(emissiveColor);
-      meshGroup.circle.material.emissiveIntensity = emissiveIntensity;
     }
   }
 
@@ -557,17 +535,22 @@ export class App {
       meshGroup.extrapolator.update(deltaTime, now, meshGroup, null);
       if (meshGroup.circle && meshGroup.group.visible) {
         meshGroup.circle.quaternion.slerp(meshGroup.targetQuaternion, thicknessAlpha);
-        meshGroup.currentTubeRadius +=
-          (meshGroup.targetTubeRadius - meshGroup.currentTubeRadius) * thicknessAlpha;
-        if (Math.abs(meshGroup.currentTubeRadius - meshGroup._lastBuiltTubeRadius) > 0.0005) {
+        meshGroup.currentRadius +=
+          (meshGroup.targetRadius - meshGroup.currentRadius) * thicknessAlpha;
+        meshGroup.currentThickness +=
+          (meshGroup.targetThickness - meshGroup.currentThickness) * thicknessAlpha;
+        if (
+          Math.abs(meshGroup.currentRadius - meshGroup._lastBuiltRadius) > 0.0005 ||
+          Math.abs(meshGroup.currentThickness - meshGroup._lastBuiltThickness) > 0.0005
+        ) {
           meshGroup.circle.geometry.dispose();
-          meshGroup.circle.geometry = new THREE.TorusGeometry(
-            CIRCLE_RADIUS,
-            meshGroup.currentTubeRadius,
-            CIRCLE_RADIAL_SEGMENTS,
-            CIRCLE_TUBULAR_SEGMENTS
+          meshGroup.circle.geometry = new THREE.RingGeometry(
+            meshGroup.currentRadius - meshGroup.currentThickness * 0.5,
+            meshGroup.currentRadius + meshGroup.currentThickness * 0.5,
+            CIRCLE_SEGMENTS
           );
-          meshGroup._lastBuiltTubeRadius = meshGroup.currentTubeRadius;
+          meshGroup._lastBuiltRadius = meshGroup.currentRadius;
+          meshGroup._lastBuiltThickness = meshGroup.currentThickness;
         }
       }
     }
