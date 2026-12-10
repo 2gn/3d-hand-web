@@ -10,6 +10,8 @@ const CIRCLE_RADIAL_SEGMENTS = 16;
 const CIRCLE_TUBULAR_SEGMENTS = 48;
 const MIN_PINCH_RATIO = 0.15;
 const MAX_PINCH_RATIO = 1.35;
+const CIRCLE_FORWARD = new THREE.Vector3(0, 0, 1);
+const _tmpPalmNormal = new THREE.Vector3();
 import { HandExtrapolator } from './handExtrapolator.js';
 import { InteractiveCube } from './interactiveCube.js';
 import spongeTextureUrl from './resources/images/sponge.jpg';
@@ -324,6 +326,7 @@ export class App {
       targetTubeRadius: CIRCLE_MIN_TUBE,
       currentTubeRadius: CIRCLE_MIN_TUBE,
       _lastBuiltTubeRadius: CIRCLE_MIN_TUBE,
+      targetQuaternion: new THREE.Quaternion(),
     };
   }
 
@@ -429,6 +432,20 @@ export class App {
       );
       meshGroup.targetTubeRadius = CIRCLE_MIN_TUBE + t * (CIRCLE_MAX_TUBE - CIRCLE_MIN_TUBE);
 
+      // Orient the ring so its plane is parallel to the palm (align local +Z to palm normal)
+      const palmNormal = hand.palm?.normal;
+      if (palmNormal) {
+        _tmpPalmNormal.set(
+          palmNormal.x,
+          palmNormal.y,
+          this.flipZ ? -palmNormal.z : palmNormal.z
+        );
+        if (_tmpPalmNormal.lengthSq() > 0.0001) {
+          _tmpPalmNormal.normalize();
+          meshGroup.targetQuaternion.setFromUnitVectors(CIRCLE_FORWARD, _tmpPalmNormal);
+        }
+      }
+
       meshGroup.extrapolator.onInference([circlePos], now);
     }
   }
@@ -446,6 +463,10 @@ export class App {
       meshGroup.grabbedObject = null;
       meshGroup.targetTubeRadius = CIRCLE_MIN_TUBE;
       meshGroup.currentTubeRadius = CIRCLE_MIN_TUBE;
+      meshGroup.targetQuaternion.identity();
+      if (meshGroup.circle) {
+        meshGroup.circle.quaternion.identity();
+      }
       if (meshGroup.isGripped) {
         meshGroup.isGripped = false;
         meshGroup._visualState = 'default';
@@ -535,6 +556,7 @@ export class App {
       const meshGroup = this.handMeshes[i];
       meshGroup.extrapolator.update(deltaTime, now, meshGroup, null);
       if (meshGroup.circle && meshGroup.group.visible) {
+        meshGroup.circle.quaternion.slerp(meshGroup.targetQuaternion, thicknessAlpha);
         meshGroup.currentTubeRadius +=
           (meshGroup.targetTubeRadius - meshGroup.currentTubeRadius) * thicknessAlpha;
         if (Math.abs(meshGroup.currentTubeRadius - meshGroup._lastBuiltTubeRadius) > 0.0005) {
