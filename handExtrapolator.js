@@ -60,6 +60,7 @@ export class HandExtrapolator {
     const count = Math.min(newTargetPositions.length, this.landmarkCount);
     for (let i = 0; i < count; i++) {
       const target = newTargetPositions[i];
+      if (!target) continue;
       if (isFirstFrame) {
         // Snap immediately on first frame / tracking recovery
         this.currentPositions[i].copy(target);
@@ -124,7 +125,10 @@ export class HandExtrapolator {
       // Exponential velocity damping: v *= exp(-lambda * dt)
       vel.multiplyScalar(dampFactor);
 
-      // Update joint sphere
+      // Update circle or joint sphere
+      if (meshGroup.circle && i === 0) {
+        meshGroup.circle.position.copy(pos);
+      }
       if (meshGroup.joints && meshGroup.joints[i]) {
         meshGroup.joints[i].position.copy(pos);
       }

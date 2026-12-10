@@ -1,7 +1,15 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { HAND_CONNECTIONS, HAND_LANDMARKS } from './handDetector.js';
+import { HAND_LANDMARKS } from './handDetector.js';
+
+const CIRCLE_RADIUS = 0.14;
+const CIRCLE_MIN_TUBE = 0.008;
+const CIRCLE_MAX_TUBE = 0.045;
+const CIRCLE_RADIAL_SEGMENTS = 16;
+const CIRCLE_TUBULAR_SEGMENTS = 48;
+const MIN_PINCH_RATIO = 0.15;
+const MAX_PINCH_RATIO = 1.35;
 import { HandExtrapolator } from './handExtrapolator.js';
 import { InteractiveCube } from './interactiveCube.js';
 import spongeTextureUrl from './resources/images/sponge.jpg';
@@ -273,7 +281,8 @@ export class App {
   }
 
   /**
-   * Create a 3D hand mesh group containing 21 joint spheres and bone connection lines.
+   * Create a 3D hand mesh group represented by a simple circle whose thickness
+   * reflects the distance between the index finger and thumb.
    * @param {number} color Hex color code
    * @returns {Object}
    * @private
@@ -282,46 +291,27 @@ export class App {
     const group = new THREE.Group();
     group.visible = false;
 
-    // Joint spheres (21 hand landmarks)
-    const sphereGeo = new THREE.SphereGeometry(0.025, 16, 16);
-    const sphereMat = new THREE.MeshStandardMaterial({
+    const circleGeo = new THREE.TorusGeometry(
+      CIRCLE_RADIUS,
+      CIRCLE_MIN_TUBE,
+      CIRCLE_RADIAL_SEGMENTS,
+      CIRCLE_TUBULAR_SEGMENTS
+    );
+    const circleMat = new THREE.MeshStandardMaterial({
       color,
       roughness: 0.3,
       metalness: 0.4,
     });
+    const circle = new THREE.Mesh(circleGeo, circleMat);
+    circle.castShadow = true;
+    group.add(circle);
 
-    const joints = [];
-    for (let i = 0; i < 21; i++) {
-      const joint = new THREE.Mesh(sphereGeo, sphereMat);
-      joint.castShadow = true;
-      group.add(joint);
-      joints.push(joint);
-    }
-
-    // Bones / skeleton connection lines (21 connections)
-    const boneMat = new THREE.LineBasicMaterial({
-      color,
-      linewidth: 2,
-      transparent: true,
-      opacity: 0.8,
-    });
-
-    const bones = HAND_CONNECTIONS.map(() => {
-      const geom = new THREE.BufferGeometry();
-      const positions = new Float32Array(6); // 2 vertices * 3 coords
-      geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      const line = new THREE.Line(geom, boneMat);
-      group.add(line);
-      return line;
-    });
-
-    const extrapolator = new HandExtrapolator({ landmarkCount: 21 });
+    const extrapolator = new HandExtrapolator({ landmarkCount: 1 });
 
     this.scene.add(group);
     return {
       group,
-      joints,
-      bones,
+      circle,
       extrapolator,
       baseColor: color,
       isGripped: false,
@@ -331,6 +321,9 @@ export class App {
       _grabBaseY: null,
       _grabInputY: null,
       _releaseOffsetY: 0,
+      targetTubeRadius: CIRCLE_MIN_TUBE,
+      currentTubeRadius: CIRCLE_MIN_TUBE,
+      _lastBuiltTubeRadius: CIRCLE_MIN_TUBE,
     };
   }
 
@@ -416,20 +409,27 @@ export class App {
 
       const baseOffset = new THREE.Vector3(xOffset, yElevation, zDepth);
 
-      // Compute 3D target positions for all 21 landmarks
-      // When flipZ is enabled: flip hand facing direction along Z so palm points into the scene
-      const hand3DPositions = landmarks.map((lm) => {
-        const xLocal = -lm.x * scale;
-        const yLocal = -lm.y * scale;
-        const zLocal = this.flipZ ? lm.z * scale : -lm.z * scale;
-        return new THREE.Vector3(
-          xLocal + baseOffset.x,
-          yLocal + baseOffset.y,
-          zLocal + baseOffset.z
-        );
-      });
+      // Compute 3D target position for the hand circle (midpoint of thumb tip & index tip)
+      const thumbTip = landmarks[HAND_LANDMARKS.THUMB_TIP];
+      const indexTip = landmarks[HAND_LANDMARKS.INDEX_FINGER_TIP];
+      const midX = (thumbTip.x + indexTip.x) * 0.5;
+      const midY = (thumbTip.y + indexTip.y) * 0.5;
+      const midZ = ((thumbTip.z || 0) + (indexTip.z || 0)) * 0.5;
+      const circlePos = new THREE.Vector3(
+        -midX * scale + baseOffset.x,
+        -midY * scale + baseOffset.y,
+        (this.flipZ ? midZ * scale : -midZ * scale) + baseOffset.z
+      );
 
-      meshGroup.extrapolator.onInference(hand3DPositions, now);
+      // Map normalized thumb-to-index distance ratio to circle thickness (tube radius)
+      const ratio = hand.grip?.ratio ?? 0.8;
+      const t = Math.max(
+        0,
+        Math.min(1, (ratio - MIN_PINCH_RATIO) / (MAX_PINCH_RATIO - MIN_PINCH_RATIO))
+      );
+      meshGroup.targetTubeRadius = CIRCLE_MIN_TUBE + t * (CIRCLE_MAX_TUBE - CIRCLE_MIN_TUBE);
+
+      meshGroup.extrapolator.onInference([circlePos], now);
     }
   }
 
@@ -444,16 +444,16 @@ export class App {
       meshGroup._grabInputY = null;
       meshGroup._releaseOffsetY = 0;
       meshGroup.grabbedObject = null;
+      meshGroup.targetTubeRadius = CIRCLE_MIN_TUBE;
+      meshGroup.currentTubeRadius = CIRCLE_MIN_TUBE;
       if (meshGroup.isGripped) {
         meshGroup.isGripped = false;
-        meshGroup.joints.forEach((joint) => {
-          joint.material.color.setHex(meshGroup.baseColor);
-          joint.material.emissive.setHex(0x000000);
-          joint.material.emissiveIntensity = 0.0;
-        });
-        meshGroup.bones.forEach((bone) => {
-          bone.material.color.setHex(meshGroup.baseColor);
-        });
+        meshGroup._visualState = 'default';
+        if (meshGroup.circle) {
+          meshGroup.circle.material.color.setHex(meshGroup.baseColor);
+          meshGroup.circle.material.emissive.setHex(0x000000);
+          meshGroup.circle.material.emissiveIntensity = 0.0;
+        }
       }
     });
 
@@ -508,14 +508,11 @@ export class App {
     const emissiveIntensity =
       nextState === 'gripped' ? 0.4 : nextState === 'grabbable' ? 0.3 : 0.0;
 
-    meshGroup.joints.forEach((joint) => {
-      joint.material.color.setHex(activeColor);
-      joint.material.emissive.setHex(emissiveColor);
-      joint.material.emissiveIntensity = emissiveIntensity;
-    });
-    meshGroup.bones.forEach((bone) => {
-      bone.material.color.setHex(activeColor);
-    });
+    if (meshGroup.circle) {
+      meshGroup.circle.material.color.setHex(activeColor);
+      meshGroup.circle.material.emissive.setHex(emissiveColor);
+      meshGroup.circle.material.emissiveIntensity = emissiveIntensity;
+    }
   }
 
   /**
@@ -531,9 +528,26 @@ export class App {
     }
 
     const now = performance.now();
+    const dt = Math.min(Math.max(deltaTime, 0.0001), 0.05);
+    const thicknessAlpha = 1 - Math.exp(-18 * dt);
+
     for (let i = 0; i < this.handMeshes.length; i++) {
       const meshGroup = this.handMeshes[i];
-      meshGroup.extrapolator.update(deltaTime, now, meshGroup, HAND_CONNECTIONS);
+      meshGroup.extrapolator.update(deltaTime, now, meshGroup, null);
+      if (meshGroup.circle && meshGroup.group.visible) {
+        meshGroup.currentTubeRadius +=
+          (meshGroup.targetTubeRadius - meshGroup.currentTubeRadius) * thicknessAlpha;
+        if (Math.abs(meshGroup.currentTubeRadius - meshGroup._lastBuiltTubeRadius) > 0.0005) {
+          meshGroup.circle.geometry.dispose();
+          meshGroup.circle.geometry = new THREE.TorusGeometry(
+            CIRCLE_RADIUS,
+            meshGroup.currentTubeRadius,
+            CIRCLE_RADIAL_SEGMENTS,
+            CIRCLE_TUBULAR_SEGMENTS
+          );
+          meshGroup._lastBuiltTubeRadius = meshGroup.currentTubeRadius;
+        }
+      }
     }
 
     // Step Rapier 3D physics simulation

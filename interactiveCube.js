@@ -215,7 +215,7 @@ export class InteractiveCube {
   }
 
   /**
-   * Compute the effective 3D grasp center of a hand using palm and finger landmark positions.
+   * Compute the effective 3D pinch grasp center of a hand.
    * @param {Object} handMesh Hand mesh group with extrapolator
    * @returns {THREE.Vector3|null}
    */
@@ -225,18 +225,20 @@ export class InteractiveCube {
     }
 
     const pts = handMesh.extrapolator.currentPositions;
-    if (!pts || pts.length < 21) {
+    if (!pts || pts.length === 0) {
       return null;
     }
 
-    // Palm center: average of WRIST (0) and MIDDLE_MCP (9)
-    const pPalm = pts[0].clone().add(pts[9]).multiplyScalar(0.5);
+    if (handMesh.circle && pts[0]) {
+      return pts[0].clone();
+    }
 
-    // Fingertips center: average of THUMB_TIP (4), INDEX_TIP (8), MIDDLE_TIP (12)
-    const pFingers = pts[4].clone().add(pts[8]).add(pts[12]).multiplyScalar(1 / 3);
+    if (pts.length <= 8 || !pts[4] || !pts[8]) {
+      return null;
+    }
 
-    // Grasp volume center (midpoint between palm and curling fingertips)
-    return pPalm.add(pFingers).multiplyScalar(0.5);
+    // Pinch center: midpoint between THUMB_TIP (4) and INDEX_FINGER_TIP (8)
+    return pts[4].clone().add(pts[8]).multiplyScalar(0.5);
   }
 
   /**

@@ -60,7 +60,20 @@ export const PALM_CONNECTIONS = Object.freeze([
 ]);
 
 /**
- * Full 21 hand landmark bone connections defined by MediaPipe
+ * Tracked landmark indices (wrist, thumb, index finger, and palm knuckles).
+ * Middle finger (10-12), ring finger (14-16), and pinky (18-20) are excluded.
+ */
+export const TRACKED_HAND_LANDMARK_INDICES = Object.freeze([
+  0,  // WRIST
+  1, 2, 3, 4, // THUMB
+  5, 6, 7, 8, // INDEX_FINGER
+  9,  // MIDDLE_FINGER_MCP (palm knuckle)
+  13, // RING_FINGER_MCP (palm knuckle)
+  17, // PINKY_MCP (palm knuckle)
+]);
+
+/**
+ * Hand landmark bone connections for tracked joints (palm, thumb, and index finger)
  */
 export const HAND_CONNECTIONS = Object.freeze([
   { start: 0, end: 1 },
@@ -72,18 +85,9 @@ export const HAND_CONNECTIONS = Object.freeze([
   { start: 6, end: 7 },
   { start: 7, end: 8 },
   { start: 5, end: 9 },
-  { start: 9, end: 10 },
-  { start: 10, end: 11 },
-  { start: 11, end: 12 },
   { start: 9, end: 13 },
-  { start: 13, end: 14 },
-  { start: 14, end: 15 },
-  { start: 15, end: 16 },
   { start: 13, end: 17 },
   { start: 0, end: 17 },
-  { start: 17, end: 18 },
-  { start: 18, end: 19 },
-  { start: 19, end: 20 },
 ]);
 
 /**
@@ -437,30 +441,26 @@ export function estimatePalmDirection(
 }
 
 /**
- * Detect whether the hand is gripped (closed fist / clutching) using the ratio of
- * Fingertip-to-Wrist distance vs. Knuckle-to-Wrist (MCP-to-Wrist) distance.
- *
- * For an open hand, fingertips extend outward so Fingertip-to-Wrist distance is roughly
- * 1.8x to 2.2x the Knuckle-to-Wrist distance (Ratio ~ 1.8 - 2.2).
- *
- * For a gripped hand / closed fist, fingers curl into the palm so fingertips are at or
- * closer to the wrist than the knuckles are (Ratio <= 1.0 - 1.15).
+ * Detect whether the hand is pinching (thumb tip touching index fingertip) using
+ * the normalized 3D distance between THUMB_TIP (4) and INDEX_FINGER_TIP (8)
+ * relative to the palm span (WRIST (0) to INDEX_FINGER_MCP (5)).
  *
  * @param {Array<{x: number, y: number, z?: number}>} landmarks Normalized landmarks
  * @param {Array<{x: number, y: number, z?: number}>} [worldLandmarks] Metric 3D landmarks
  * @param {Map} [smoothedGrips] State cache for exponential smoothing and hysteresis
  * @param {string|number} [handKey] Hand identity key
  * @param {Object} [options]
- * @param {number} [options.gripThreshold=1.15] Trigger ratio threshold to enter gripped state
- * @param {number} [options.releaseThreshold=1.25] Release ratio threshold to exit gripped state
- * @param {number} [options.gripSmoothingAlpha=0.35] Exponential smoothing alpha (0-1)
+ * @param {number} [options.pinchThreshold=0.42] Normalized ratio threshold to enter pinched state
+ * @param {number} [options.releaseThreshold=0.55] Normalized ratio threshold to exit pinched state
+ * @param {number} [options.gripSmoothingAlpha=0.45] Exponential smoothing alpha (0-1)
  * @returns {{
  *   isGripped: boolean,
- *   state: 'Gripped'|'Open',
+ *   isPinched: boolean,
+ *   state: 'Pinched'|'Open'|'Unknown',
  *   ratio: number,
  *   rawRatio: number,
+ *   pinchDistance: number,
  *   score: number,
- *   curledCount: number,
  *   fingers: Object
  * }}
  */
@@ -472,25 +472,25 @@ export function estimateGrip(
   options = {}
 ) {
   const {
-    gripThreshold = 1.15,
-    releaseThreshold = 1.25,
-    gripSmoothingAlpha = 0.35,
+    pinchThreshold = 0.42,
+    releaseThreshold = 0.55,
+    gripSmoothingAlpha = 0.45,
   } = options;
 
   const pts = worldLandmarks && worldLandmarks.length === 21 ? worldLandmarks : landmarks;
-  if (!pts || pts.length < 21) {
+  if (!pts || pts.length <= HAND_LANDMARKS.INDEX_FINGER_TIP) {
     return {
       isGripped: false,
+      isPinched: false,
       state: 'Unknown',
       ratio: 0,
       rawRatio: 0,
+      pinchDistance: 0,
       score: 0,
-      curledCount: 0,
       fingers: {},
     };
   }
 
-  const wrist = pts[HAND_LANDMARKS.WRIST];
   const dist3D = (a, b) => {
     const dx = a.x - b.x;
     const dy = a.y - b.y;
@@ -498,81 +498,58 @@ export function estimateGrip(
     return Math.hypot(dx, dy, dz);
   };
 
-  // 5 finger knuckle (MCP) and fingertip (TIP) landmark definitions
-  const fingerDefs = [
-    { name: 'thumb', knuckleIdx: HAND_LANDMARKS.THUMB_MCP, tipIdx: HAND_LANDMARKS.THUMB_TIP },
-    { name: 'index', knuckleIdx: HAND_LANDMARKS.INDEX_FINGER_MCP, tipIdx: HAND_LANDMARKS.INDEX_FINGER_TIP },
-    { name: 'middle', knuckleIdx: HAND_LANDMARKS.MIDDLE_FINGER_MCP, tipIdx: HAND_LANDMARKS.MIDDLE_FINGER_TIP },
-    { name: 'ring', knuckleIdx: HAND_LANDMARKS.RING_FINGER_MCP, tipIdx: HAND_LANDMARKS.RING_FINGER_TIP },
-    { name: 'pinky', knuckleIdx: HAND_LANDMARKS.PINKY_MCP, tipIdx: HAND_LANDMARKS.PINKY_TIP },
-  ];
+  const wrist = pts[HAND_LANDMARKS.WRIST];
+  const thumbTip = pts[HAND_LANDMARKS.THUMB_TIP];
+  const indexMcp = pts[HAND_LANDMARKS.INDEX_FINGER_MCP];
+  const indexTip = pts[HAND_LANDMARKS.INDEX_FINGER_TIP];
 
-  const fingers = {};
-  let sumFourFingers = 0;
-  let curledCount = 0;
+  // Normalize pinch distance by palm scale (WRIST -> INDEX_FINGER_MCP)
+  const palmScale = Math.max(dist3D(wrist, indexMcp), 0.0001);
+  const pinchDistance = dist3D(thumbTip, indexTip);
+  const rawRatio = pinchDistance / palmScale;
 
-  for (const finger of fingerDefs) {
-    const knuckle = pts[finger.knuckleIdx];
-    const tip = pts[finger.tipIdx];
-
-    const dKnuckle = dist3D(wrist, knuckle);
-    const dTip = dist3D(wrist, tip);
-    const ratio = dTip / Math.max(dKnuckle, 0.0001);
-
-    const isCurled = ratio < gripThreshold;
-    if (finger.name !== 'thumb') {
-      sumFourFingers += ratio;
-      if (isCurled) curledCount++;
-    }
-
-    fingers[finger.name] = {
-      tipToWrist: Math.round(dTip * 1000) / 1000,
-      knuckleToWrist: Math.round(dKnuckle * 1000) / 1000,
-      ratio: Math.round(ratio * 100) / 100,
-      isCurled,
-    };
-  }
-
-  // Mean distance ratio of the 4 primary fingers (Index, Middle, Ring, Pinky)
-  const rawAvgRatio = sumFourFingers / 4;
-  let smoothedAvgRatio = rawAvgRatio;
+  let smoothedRatio = rawRatio;
   let wasGripped = false;
 
   if (smoothedGrips && handKey !== null) {
     const prev = smoothedGrips.get(handKey);
     if (prev !== undefined) {
-      smoothedAvgRatio = prev.smoothedRatio * (1 - gripSmoothingAlpha) + rawAvgRatio * gripSmoothingAlpha;
+      smoothedRatio = prev.smoothedRatio * (1 - gripSmoothingAlpha) + rawRatio * gripSmoothingAlpha;
       wasGripped = prev.isGripped;
     }
   }
 
-  // Hysteresis debouncing to eliminate flickering around the threshold
-  let isGripped = false;
-  if (wasGripped) {
-    // Remain gripped until fingers open up beyond release threshold
-    isGripped = smoothedAvgRatio <= releaseThreshold && curledCount >= 2;
-  } else {
-    // Enter gripped state when curled fingers or ratio drops below grip threshold
-    isGripped = smoothedAvgRatio <= gripThreshold || (curledCount >= 3 && smoothedAvgRatio <= releaseThreshold);
-  }
+  // Hysteresis debouncing to eliminate flickering around the pinch threshold
+  const isGripped = wasGripped
+    ? smoothedRatio <= releaseThreshold
+    : smoothedRatio <= pinchThreshold;
 
   if (smoothedGrips && handKey !== null) {
     smoothedGrips.set(handKey, {
-      smoothedRatio: smoothedAvgRatio,
+      smoothedRatio,
       isGripped,
     });
   }
 
-  // Grip tightness score from 0.0 (fully extended) to 1.0 (clenched fist)
-  const score = Math.max(0, Math.min(1, (1.85 - smoothedAvgRatio) / (1.85 - 1.05)));
+  // Pinch tightness score from 0.0 (open) to 1.0 (tight pinch)
+  const score = Math.max(0, Math.min(1, (1.0 - smoothedRatio) / (1.0 - 0.2)));
 
   return {
     isGripped,
-    state: isGripped ? 'Gripped' : 'Open',
-    ratio: Math.round(smoothedAvgRatio * 100) / 100,
-    rawRatio: Math.round(rawAvgRatio * 100) / 100,
+    isPinched: isGripped,
+    state: isGripped ? 'Pinched' : 'Open',
+    ratio: Math.round(smoothedRatio * 100) / 100,
+    rawRatio: Math.round(rawRatio * 100) / 100,
+    pinchDistance: Math.round(pinchDistance * 1000) / 1000,
     score: Math.round(score * 100) / 100,
-    curledCount,
-    fingers,
+    fingers: {
+      thumb: {
+        tipToIndexTip: Math.round(pinchDistance * 1000) / 1000,
+      },
+      index: {
+        tipToThumbTip: Math.round(pinchDistance * 1000) / 1000,
+        knuckleToWrist: Math.round(palmScale * 1000) / 1000,
+      },
+    },
   };
 }
