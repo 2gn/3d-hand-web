@@ -11,6 +11,31 @@ const MIN_PINCH_RATIO = 0.15;
 const MAX_PINCH_RATIO = 1.35;
 const CIRCLE_FORWARD = new THREE.Vector3(0, 0, 1);
 const _tmpPalmNormal = new THREE.Vector3();
+const _tmpClampRel = new THREE.Vector3();
+
+/**
+ * Adjustable physical & scene-scale configuration for Experiment Mode.
+ * Target height represents 25cm (±2cm tolerance) scaled to match the Three.js scene.
+ */
+export const EXPERIMENT_CONFIG = {
+  cubeSize: 0.24,
+  leftX: -0.35,
+  rightX: 0.35,
+  spawnZ: 0.0,
+  tableY: 0.0,
+  handBaselineY: 0.42,
+  targetHeightCm: 25,
+  toleranceCm: 2,
+  sceneUnitsPerCm: 0.018, // 25cm -> 0.45 units above table, ±2cm -> ±0.036 units
+  get targetHeightAboveTable() {
+    return this.targetHeightCm * this.sceneUnitsPerCm;
+  },
+  get targetTolerance() {
+    return this.toleranceCm * this.sceneUnitsPerCm;
+  },
+  grabRadius: 0.32,
+};
+
 import { HandExtrapolator } from './handExtrapolator.js';
 import { InteractiveCube } from './interactiveCube.js';
 import spongeTextureUrl from './resources/images/sponge.jpg';
@@ -28,9 +53,12 @@ await RAPIER.init();
 export class App {
   /**
    * @param {HTMLElement} [container=document.getElementById('canvas-container')]
+   * @param {Object} [options]
+   * @param {'sandbox'|'experiment'} [options.mode='sandbox']
    */
-  constructor(container = document.getElementById('canvas-container')) {
+  constructor(container = document.getElementById('canvas-container'), options = {}) {
     this.container = container;
+    this.mode = options.mode === 'experiment' ? 'experiment' : 'sandbox';
 
     // Core Three.js components
     this.scene = null;
@@ -49,8 +77,16 @@ export class App {
     this.floor = null;
     this.cube = null;
     this.cubes = [];
+    this.leftCube = null;
+    this.rightCube = null;
+    this.experimentVisuals = [];
+    this.experimentPairs = [];
     this.ambientLight = null;
     this.directionalLight = null;
+
+    // Web Audio API confirmation beep state
+    this._audioCtx = null;
+    this._lastBeepTime = 0;
 
     // Animation state
     this._animationFrameId = null;
@@ -237,6 +273,79 @@ export class App {
         .setRestitution(0.3)
     );
 
+    // Instantiate 3D hand skeletons (supports up to 2 hands)
+    this.handMeshes = this.handColors.map((color) => this._createHandMeshGroup(color));
+
+    // Build mode-specific cubes & visual guides
+    this._setupModeWorld();
+  }
+
+  /**
+   * Switch between 'sandbox' and 'experiment' modes cleanly.
+   * @param {'sandbox'|'experiment'} mode
+   */
+  setMode(mode) {
+    const nextMode = mode === 'experiment' ? 'experiment' : 'sandbox';
+    if (this.mode === nextMode) return;
+
+    this.clearHands();
+    this.mode = nextMode;
+
+    for (let i = 0; i < this.handMeshes.length; i++) {
+      this.handMeshes[i].extrapolator.setCdScalingEnabled(this.mode === 'experiment');
+    }
+
+    this._disposeModeEntities();
+    this._setupModeWorld();
+  }
+
+  /**
+   * Dispose cubes and mode-specific Three.js visual guides.
+   * @private
+   */
+  _disposeModeEntities() {
+    if (this.cubes) {
+      this.cubes.forEach((cube) => cube.dispose());
+    }
+    this.cubes = [];
+    this.cube = null;
+    this.leftCube = null;
+    this.rightCube = null;
+
+    if (this.experimentVisuals) {
+      this.experimentVisuals.forEach((obj) => {
+        if (obj.geometry) obj.geometry.dispose();
+        if (obj.material) obj.material.dispose();
+        if (this.scene) this.scene.remove(obj);
+      });
+    }
+    this.experimentVisuals = [];
+    this.experimentPairs = [];
+  }
+
+  /**
+   * Build cubes, camera framing, and guides for the active mode.
+   * @private
+   */
+  _setupModeWorld() {
+    if (this.mode === 'experiment') {
+      this._setupExperimentEntities();
+    } else {
+      this._setupSandboxEntities();
+    }
+  }
+
+  /**
+   * Set up the 3-cube Sandbox world.
+   * @private
+   */
+  _setupSandboxEntities() {
+    if (this.camera && this.controls) {
+      this.camera.position.set(0, 1.5, 3);
+      this.controls.target.set(0, 0, 0);
+      this.controls.update();
+    }
+
     // Interactive Cubes: Light (left), Normal (center), Heavy (right) side-by-side
     this.lightCube = new InteractiveCube({
       scene: this.scene,
@@ -276,9 +385,259 @@ export class App {
 
     this.cubes = [this.lightCube, this.normalCube, this.heavyCube];
     this.cube = this.normalCube;
+  }
 
-    // Instantiate 3D hand skeletons (supports up to 2 hands)
-    this.handMeshes = this.handColors.map((color) => this._createHandMeshGroup(color));
+  /**
+   * Set up the 2-cube Pseudo-Haptics Experiment world with table,
+   * target height markers, and ground depth projection guides.
+   * @private
+   */
+  _setupExperimentEntities() {
+    if (this.camera && this.controls) {
+      this.camera.position.set(0, 0.95, 2.0);
+      this.controls.target.set(0, 0.28, 0);
+      this.controls.update();
+    }
+
+    const cfg = EXPERIMENT_CONFIG;
+    const halfSize = cfg.cubeSize / 2;
+    const spawnY = cfg.tableY + halfSize;
+    const targetY = cfg.tableY + cfg.targetHeightAboveTable;
+
+    // Visual tabletop surface at y = tableY
+    const tableGeo = new THREE.BoxGeometry(2.2, 0.04, 1.2);
+    const tableMat = new THREE.MeshStandardMaterial({
+      color: 0x262630,
+      roughness: 0.85,
+      metalness: 0.08,
+    });
+    const tableMesh = new THREE.Mesh(tableGeo, tableMat);
+    tableMesh.position.set(0, cfg.tableY - 0.02, 0);
+    tableMesh.receiveShadow = true;
+    this.scene.add(tableMesh);
+    this.experimentVisuals.push(tableMesh);
+
+    const commonCubeOpts = {
+      scene: this.scene,
+      world: this.physicsWorld,
+      RAPIER,
+      weightType: 'experiment',
+      size: cfg.cubeSize,
+      grabRadius: cfg.grabRadius,
+      floorY: cfg.tableY,
+      ungrabGraceFrames: this.stickiness,
+      disableTumble: true,
+      lockRotation: true,
+      releaseVelScale: 0.25,
+      maxThrowSpeed: 1.2,
+      cdRatio: 1.0,
+    };
+
+    this.leftCube = new InteractiveCube({
+      ...commonCubeOpts,
+      id: 'left',
+      name: 'Left Cube',
+      spawnPos: new THREE.Vector3(cfg.leftX, spawnY, cfg.spawnZ),
+    });
+
+    this.rightCube = new InteractiveCube({
+      ...commonCubeOpts,
+      id: 'right',
+      name: 'Right Cube',
+      spawnPos: new THREE.Vector3(cfg.rightX, spawnY, cfg.spawnZ),
+    });
+
+    this.cubes = [this.leftCube, this.rightCube];
+    this.cube = this.leftCube;
+
+    // Create Target Height Marker & Ground Projection Guide for Left and Right cubes
+    const specs = [
+      { cube: this.leftCube, x: cfg.leftX },
+      { cube: this.rightCube, x: cfg.rightX },
+    ];
+
+    this.experimentPairs = specs.map(({ cube, x }) => {
+      // 1. Target height ring (semi-transparent horizontal ring at 25cm scaled height)
+      const markerGeo = new THREE.RingGeometry(0.13, 0.175, 48);
+      const markerMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.35,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const targetMarker = new THREE.Mesh(markerGeo, markerMat);
+      targetMarker.rotation.x = -Math.PI / 2;
+      targetMarker.position.set(x, targetY, cfg.spawnZ);
+      this.scene.add(targetMarker);
+      this.experimentVisuals.push(targetMarker);
+
+      // Crisp wireframe/outline ring around target marker
+      const outlineGeo = new THREE.RingGeometry(0.175, 0.184, 48);
+      const outlineMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.75,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const targetOutline = new THREE.Mesh(outlineGeo, outlineMat);
+      targetOutline.rotation.x = -Math.PI / 2;
+      targetOutline.position.set(x, targetY, cfg.spawnZ);
+      this.scene.add(targetOutline);
+      this.experimentVisuals.push(targetOutline);
+
+      // 2. Static footprint reference circle on table directly under target marker
+      const baseFootprintGeo = new THREE.RingGeometry(halfSize * 1.12, halfSize * 1.24, 36);
+      const baseFootprintMat = new THREE.MeshBasicMaterial({
+        color: 0x52525b,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const baseFootprint = new THREE.Mesh(baseFootprintGeo, baseFootprintMat);
+      baseFootprint.rotation.x = -Math.PI / 2;
+      baseFootprint.position.set(x, cfg.tableY + 0.002, cfg.spawnZ);
+      this.scene.add(baseFootprint);
+      this.experimentVisuals.push(baseFootprint);
+
+      // 3. Dynamic ground projection shadow/circle directly underneath the cube
+      const groundDiscGeo = new THREE.CircleGeometry(halfSize * 0.95, 32);
+      const groundDiscMat = new THREE.MeshBasicMaterial({
+        color: 0x09090b,
+        transparent: true,
+        opacity: 0.45,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const groundDisc = new THREE.Mesh(groundDiscGeo, groundDiscMat);
+      groundDisc.rotation.x = -Math.PI / 2;
+      groundDisc.position.set(x, cfg.tableY + 0.003, cfg.spawnZ);
+      this.scene.add(groundDisc);
+      this.experimentVisuals.push(groundDisc);
+
+      const groundRingGeo = new THREE.RingGeometry(halfSize * 0.95, halfSize * 1.08, 32);
+      const groundRingMat = new THREE.MeshBasicMaterial({
+        color: 0x94a3b8,
+        transparent: true,
+        opacity: 0.7,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const groundRing = new THREE.Mesh(groundRingGeo, groundRingMat);
+      groundRing.rotation.x = -Math.PI / 2;
+      groundRing.position.set(x, cfg.tableY + 0.004, cfg.spawnZ);
+      this.scene.add(groundRing);
+      this.experimentVisuals.push(groundRing);
+
+      return {
+        cube,
+        targetY,
+        targetMarker,
+        targetOutline,
+        groundDisc,
+        groundRing,
+        wasReached: false,
+      };
+    });
+  }
+
+  /**
+   * Configure experiment cube C/D ratios and colors, then reset cubes to initial positions.
+   * @param {Object} config
+   * @param {number} config.leftCdRatio
+   * @param {number} config.rightCdRatio
+   * @param {number} config.leftColor
+   * @param {number} config.rightColor
+   * @param {number|null} [config.leftEdgeColor]
+   * @param {number|null} [config.rightEdgeColor]
+   */
+  configureExperimentCubes({
+    leftCdRatio = 1.0,
+    rightCdRatio = 1.0,
+    leftColor = 0x808080,
+    rightColor = 0x808080,
+    leftEdgeColor = null,
+    rightEdgeColor = null,
+  } = {}) {
+    if (this.mode !== 'experiment') return;
+
+    this.clearHands();
+
+    if (this.leftCube) {
+      this.leftCube.setCdRatio(leftCdRatio);
+      this.leftCube.setColor(leftColor, leftEdgeColor);
+      this.leftCube.reset();
+    }
+    if (this.rightCube) {
+      this.rightCube.setCdRatio(rightCdRatio);
+      this.rightCube.setColor(rightColor, rightEdgeColor);
+      this.rightCube.reset();
+    }
+    this.resetTargetMarkers();
+  }
+
+  /**
+   * Reset target height marker states (e.g., on trial reset).
+   */
+  resetTargetMarkers() {
+    for (let i = 0; i < this.experimentPairs.length; i++) {
+      const pair = this.experimentPairs[i];
+      pair.wasReached = false;
+      pair.targetMarker.material.color.setHex(0x38bdf8);
+      pair.targetMarker.material.opacity = 0.35;
+      pair.targetOutline.material.color.setHex(0x38bdf8);
+      pair.groundRing.material.color.setHex(0x94a3b8);
+    }
+  }
+
+  /**
+   * Unlock/resume Web Audio API context on user gesture.
+   */
+  unlockAudio() {
+    try {
+      if (!this._audioCtx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          this._audioCtx = new AudioCtx();
+        }
+      }
+      if (this._audioCtx && this._audioCtx.state === 'suspended') {
+        this._audioCtx.resume().catch(() => {});
+      }
+    } catch (_) {}
+  }
+
+  /**
+   * Play a short confirmation beep when a cube reaches the target height marker.
+   * @param {number} [now=performance.now()]
+   * @private
+   */
+  _playTargetBeep(now = performance.now()) {
+    if (now - this._lastBeepTime < 250) return;
+    this._lastBeepTime = now;
+
+    this.unlockAudio();
+    if (!this._audioCtx || this._audioCtx.state !== 'running') return;
+
+    try {
+      const ctx = this._audioCtx;
+      const t = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, t);
+
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.exponentialRampToValueAtTime(0.12, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.13);
+    } catch (_) {}
   }
 
   /**
@@ -306,7 +665,10 @@ export class App {
     circle.receiveShadow = false;
     group.add(circle);
 
-    const extrapolator = new HandExtrapolator({ landmarkCount: 1 });
+    const extrapolator = new HandExtrapolator({
+      landmarkCount: 1,
+      cdScalingEnabled: this.mode === 'experiment',
+    });
 
     this.scene.add(group);
     return {
@@ -373,30 +735,33 @@ export class App {
 
       // Vertical elevation relative to camera center (in meters)
       const deltaY = hand.height?.meters || 0;
-      const rawY = 1.0 + this.offsets.y + deltaY * 2.5 * this.multipliers.y;
+      const baseY = this.mode === 'experiment' ? EXPERIMENT_CONFIG.handBaselineY : 1.0;
+      const rawY = baseY + this.offsets.y + deltaY * 2.5 * this.multipliers.y;
 
       let yElevation = rawY;
-      if (holdingCube && holdingCube.isGrabbed) {
-        if (meshGroup._grabBaseY === null) {
-          // Initialize grab reference position to avoid any sudden vertical jump
-          meshGroup._grabBaseY = rawY;
-          meshGroup._grabInputY = rawY;
-          meshGroup._releaseOffsetY = 0;
-        }
-        // Cube weight Y-multiplier: Light (1.2x), Normal (1.0x), Heavy (0.8x)
-        const weightFactor = holdingCube.yMultiplier ?? 1.0;
-        const movementFromGrab = rawY - meshGroup._grabInputY;
-        yElevation = meshGroup._grabBaseY + movementFromGrab * weightFactor;
-        meshGroup._releaseOffsetY = yElevation - rawY;
-      } else {
-        meshGroup._grabBaseY = null;
-        meshGroup._grabInputY = null;
-        if (meshGroup._releaseOffsetY) {
-          meshGroup._releaseOffsetY *= 0.85;
-          if (Math.abs(meshGroup._releaseOffsetY) < 0.001) {
+      if (this.mode !== 'experiment') {
+        if (holdingCube && holdingCube.isGrabbed) {
+          if (meshGroup._grabBaseY === null) {
+            // Initialize grab reference position to avoid any sudden vertical jump
+            meshGroup._grabBaseY = rawY;
+            meshGroup._grabInputY = rawY;
             meshGroup._releaseOffsetY = 0;
           }
-          yElevation = rawY + meshGroup._releaseOffsetY;
+          // Cube weight Y-multiplier: Light (1.2x), Normal (1.0x), Heavy (0.8x)
+          const weightFactor = holdingCube.yMultiplier ?? 1.0;
+          const movementFromGrab = rawY - meshGroup._grabInputY;
+          yElevation = meshGroup._grabBaseY + movementFromGrab * weightFactor;
+          meshGroup._releaseOffsetY = yElevation - rawY;
+        } else {
+          meshGroup._grabBaseY = null;
+          meshGroup._grabInputY = null;
+          if (meshGroup._releaseOffsetY) {
+            meshGroup._releaseOffsetY *= 0.85;
+            if (Math.abs(meshGroup._releaseOffsetY) < 0.001) {
+              meshGroup._releaseOffsetY = 0;
+            }
+            yElevation = rawY + meshGroup._releaseOffsetY;
+          }
         }
       }
 
@@ -415,8 +780,13 @@ export class App {
         0,
         Math.min(1, (ratio - MIN_PINCH_RATIO) / (MAX_PINCH_RATIO - MIN_PINCH_RATIO))
       );
-      meshGroup.targetRadius =
+      let targetRadius =
         CIRCLE_MIN_RADIUS + t * (CIRCLE_MAX_RADIUS - CIRCLE_MIN_RADIUS);
+      if (this.mode === 'experiment' && holdingCube && holdingCube.isGrabbed) {
+        // Prevent ring from collapsing inside the cube mesh while holding
+        targetRadius = Math.max(targetRadius, holdingCube.halfSize * 1.18);
+      }
+      meshGroup.targetRadius = targetRadius;
       meshGroup.targetThickness =
         CIRCLE_MIN_THICKNESS + t * (CIRCLE_MAX_THICKNESS - CIRCLE_MIN_THICKNESS);
 
@@ -479,6 +849,9 @@ export class App {
    */
   resetCubes() {
     this.cubes.forEach((cube) => cube.reset());
+    if (this.mode === 'experiment') {
+      this.resetTargetMarkers();
+    }
   }
 
   /**
@@ -560,18 +933,30 @@ export class App {
       this.physicsWorld.step();
     }
 
-    // Update all 3 interactive cubes & hand grab/release interactions
+    // Update all interactive cubes & hand grab/release interactions
     for (let c = 0; c < this.cubes.length; c++) {
       this.cubes[c].update(deltaTime, this.handMeshes);
     }
 
-    // Update hand colors based on grip and grabbable proximity
+    // Sync C/D ratio state, finger-penetration clamping, and hand colors
     for (let i = 0; i < this.handMeshes.length; i++) {
       const meshGroup = this.handMeshes[i];
+      if (this.mode === 'experiment') {
+        meshGroup.extrapolator.setGrabState(
+          Boolean(meshGroup.grabbedObject),
+          meshGroup.grabbedObject?.cdRatio ?? 1.0
+        );
+        this._clampHandToGrabbedCubeSurface(meshGroup);
+      }
       meshGroup.canGrab =
         !meshGroup.grabbedObject &&
         this.cubes.some((cube) => cube.isHandInGrabRange(meshGroup));
       this._updateHandVisuals(meshGroup);
+    }
+
+    // Update target height markers & ground depth projection guides in experiment mode
+    if (this.mode === 'experiment') {
+      this._updateTargetMarkersAndDepthGuides(now);
     }
 
     // Determine aggregate human-readable cube state
@@ -581,7 +966,10 @@ export class App {
     let state = 'Free';
     if (grabbedCube) {
       this.cube = grabbedCube;
-      state = `Grabbed (${grabbedCube.name} ${grabbedCube.yMultiplier}x Y)`;
+      state =
+        this.mode === 'experiment'
+          ? `Grabbed (${grabbedCube.name} λ=${grabbedCube.cdRatio})`
+          : `Grabbed (${grabbedCube.name} ${grabbedCube.yMultiplier}x Y)`;
     } else if (hoveredCube) {
       this.cube = hoveredCube;
       state = `Ready (${hoveredCube.name})`;
@@ -596,6 +984,77 @@ export class App {
       this._lastCubeState = state;
       for (const cb of this._cubeStateCallbacks) {
         cb(state);
+      }
+    }
+  }
+
+  /**
+   * Prevent the visual hand ring from penetrating inside the held cube mesh
+   * by clamping its display position to at least the cube's surface boundary.
+   * @param {Object} meshGroup
+   * @private
+   */
+  _clampHandToGrabbedCubeSurface(meshGroup) {
+    const cube = meshGroup.grabbedObject;
+    if (!cube || !cube.isGrabbed || !meshGroup.circle || !meshGroup.group.visible) {
+      return;
+    }
+
+    const surfaceMargin = cube.halfSize + 0.015;
+    _tmpClampRel.copy(meshGroup.circle.position).sub(cube.position);
+
+    const ax = Math.abs(_tmpClampRel.x);
+    const ay = Math.abs(_tmpClampRel.y);
+    const az = Math.abs(_tmpClampRel.z);
+
+    if (ax < surfaceMargin && ay < surfaceMargin && az < surfaceMargin) {
+      if (_tmpClampRel.lengthSq() < 1e-6) {
+        _tmpClampRel.set(0, 0, surfaceMargin);
+      } else if (az >= ax && az >= ay) {
+        _tmpClampRel.z = Math.sign(_tmpClampRel.z || 1) * surfaceMargin;
+      } else if (ax >= ay && ax >= az) {
+        _tmpClampRel.x = Math.sign(_tmpClampRel.x || 1) * surfaceMargin;
+      } else {
+        _tmpClampRel.y = Math.sign(_tmpClampRel.y || 1) * surfaceMargin;
+      }
+      meshGroup.circle.position.copy(cube.position).add(_tmpClampRel);
+    }
+  }
+
+  /**
+   * Update target height markers (green + beep on target reach)
+   * and ground projection circles underneath each cube.
+   * @param {number} now
+   * @private
+   */
+  _updateTargetMarkersAndDepthGuides(now) {
+    const cfg = EXPERIMENT_CONFIG;
+    const tol = cfg.targetTolerance;
+
+    for (let i = 0; i < this.experimentPairs.length; i++) {
+      const pair = this.experimentPairs[i];
+      const { cube, targetY, targetMarker, targetOutline, groundDisc, groundRing } = pair;
+      if (!cube) continue;
+
+      // Keep depth projection directly beneath cube on the tabletop
+      groundDisc.position.set(cube.position.x, cfg.tableY + 0.003, cube.position.z);
+      groundRing.position.set(cube.position.x, cfg.tableY + 0.004, cube.position.z);
+
+      const isReached = Math.abs(cube.position.y - targetY) <= tol;
+      if (isReached !== pair.wasReached) {
+        if (isReached) {
+          targetMarker.material.color.setHex(0x22c55e);
+          targetMarker.material.opacity = 0.72;
+          targetOutline.material.color.setHex(0x22c55e);
+          groundRing.material.color.setHex(0x22c55e);
+          this._playTargetBeep(now);
+        } else {
+          targetMarker.material.color.setHex(0x38bdf8);
+          targetMarker.material.opacity = 0.35;
+          targetOutline.material.color.setHex(0x38bdf8);
+          groundRing.material.color.setHex(0x94a3b8);
+        }
+        pair.wasReached = isReached;
       }
     }
   }
@@ -765,8 +1224,11 @@ export class App {
     this.stop();
     window.removeEventListener('resize', this._onResize);
 
-    if (this.cubes) {
-      this.cubes.forEach((cube) => cube.dispose());
+    this._disposeModeEntities();
+
+    if (this._audioCtx) {
+      this._audioCtx.close().catch(() => {});
+      this._audioCtx = null;
     }
 
     if (this.physicsWorld) {

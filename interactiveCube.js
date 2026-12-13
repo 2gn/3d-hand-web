@@ -33,10 +33,25 @@ export class InteractiveCube {
       options.yMultiplier ??
       (this.weightType === 'heavy' ? 0.8 : this.weightType === 'light' ? 1.2 : 1.0);
 
-    // Cube size: Light (0.30m), Normal (0.35m), Heavy (0.38m)
+    // Full 3D C/D ratio (lambda) used in experiment mode
+    this.cdRatio = options.cdRatio ?? 1.0;
+
+    // Experiment physics constraints
+    this.disableTumble = Boolean(options.disableTumble ?? false);
+    this.lockRotation = Boolean(options.lockRotation ?? false);
+    this.maxThrowSpeed = options.maxThrowSpeed ?? 10.0;
+    this.releaseVelScale = options.releaseVelScale ?? 1.0;
+
+    // Cube size: Light (0.30m), Normal (0.35m), Heavy (0.38m), Experiment (0.24m)
     this.size =
       options.size ??
-      (this.weightType === 'heavy' ? 0.38 : this.weightType === 'light' ? 0.30 : 0.35);
+      (this.weightType === 'heavy'
+        ? 0.38
+        : this.weightType === 'light'
+        ? 0.30
+        : this.weightType === 'experiment'
+        ? 0.24
+        : 0.35);
     this.halfSize = this.size / 2;
     this.spawnPos = options.spawnPos?.clone() ?? new THREE.Vector3(0, 1.2, 0);
 
@@ -55,6 +70,14 @@ export class InteractiveCube {
       this.linearDamping = options.linearDamping ?? 0.1;
       this.angularDamping = options.angularDamping ?? 0.6;
       this.gravityScale = options.gravityScale ?? 1.4; // Drops fast and heavy
+    } else if (this.weightType === 'experiment') {
+      // Uniform, stable physics for pseudo-haptics C/D ratio experiments
+      this.density = options.density ?? 1.0;
+      this.restitution = options.restitution ?? 0.05;
+      this.friction = options.friction ?? 0.9;
+      this.linearDamping = options.linearDamping ?? 0.35;
+      this.angularDamping = options.angularDamping ?? 12.0;
+      this.gravityScale = options.gravityScale ?? 1.0;
     } else {
       // Normal
       this.density = options.density ?? 1.0;
@@ -98,9 +121,15 @@ export class InteractiveCube {
         hovered: 0x94a3b8, // Steel Grey Highlight
         grabbed: 0xec4899, // Magenta
       },
+      experiment: {
+        default: 0x808080, // Neutral Gray
+        hovered: 0x808080,
+        grabbed: 0x808080,
+      },
     };
 
-    this.colors = options.colors ?? (themeColors[this.weightType] || themeColors.normal);
+    this.colors = options.colors ?? { ...(themeColors[this.weightType] || themeColors.normal) };
+    this.customEdgeColor = options.edgeColor ?? null;
     this._ownsTexture = typeof options.texture === 'string';
     this.texture = this._resolveTexture(options.texture ?? null);
 
@@ -152,6 +181,16 @@ export class InteractiveCube {
       };
       edgeColor = 0x94a3b8;
       edgeOpacity = 0.7;
+    } else if (this.weightType === 'experiment') {
+      materialOptions = {
+        color: this.colors.default,
+        roughness: 0.55,
+        metalness: 0.05,
+        emissive: 0x000000,
+        emissiveIntensity: 0.0,
+      };
+      edgeColor = this.customEdgeColor ?? 0xa1a1aa;
+      edgeOpacity = 0.65;
     }
 
     if (this.texture) {
@@ -211,6 +250,9 @@ export class InteractiveCube {
 
     if (this.gravityScale !== undefined) {
       this.rigidBody.setGravityScale(this.gravityScale, true);
+    }
+    if (this.lockRotation) {
+      this.rigidBody.lockRotations(true, true);
     }
   }
 
@@ -358,31 +400,58 @@ export class InteractiveCube {
     // Switch Rapier body back to dynamic simulation
     if (this.rigidBody && this.RAPIER) {
       this.rigidBody.setBodyType(this.RAPIER.RigidBodyType.Dynamic, true);
+      if (this.lockRotation) {
+        this.rigidBody.lockRotations(true, true);
+      }
 
-      // Clamp throw velocity to realistic range (max 10 m/s)
-      const maxThrowSpeed = 10.0;
-      const speed = this._smoothedHandVel.length();
-      if (speed > maxThrowSpeed) {
-        this._smoothedHandVel.multiplyScalar(maxThrowSpeed / speed);
+      const releaseVel = this._smoothedHandVel.clone().multiplyScalar(this.releaseVelScale);
+      const speed = releaseVel.length();
+      if (speed > this.maxThrowSpeed) {
+        releaseVel.multiplyScalar(this.maxThrowSpeed / speed);
       }
 
       this.rigidBody.setLinvel(
         {
-          x: this._smoothedHandVel.x,
-          y: this._smoothedHandVel.y,
-          z: this._smoothedHandVel.z,
+          x: releaseVel.x,
+          y: releaseVel.y,
+          z: releaseVel.z,
         },
         true
       );
 
-      // Add tumbling angular velocity based on throw direction
-      const tumblingAngVel = {
-        x: (Math.random() - 0.5) * 3.0 + this._smoothedHandVel.z * 1.5,
-        y: (Math.random() - 0.5) * 2.0,
-        z: (Math.random() - 0.5) * 3.0 - this._smoothedHandVel.x * 1.5,
-      };
-      this.rigidBody.setAngvel(tumblingAngVel, true);
+      if (this.disableTumble) {
+        this.rigidBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      } else {
+        // Add tumbling angular velocity based on throw direction
+        const tumblingAngVel = {
+          x: (Math.random() - 0.5) * 3.0 + releaseVel.z * 1.5,
+          y: (Math.random() - 0.5) * 2.0,
+          z: (Math.random() - 0.5) * 3.0 - releaseVel.x * 1.5,
+        };
+        this.rigidBody.setAngvel(tumblingAngVel, true);
+      }
     }
+  }
+
+  /**
+   * Set the C/D ratio (lambda) for experiment mode.
+   * @param {number} lambda
+   */
+  setCdRatio(lambda) {
+    this.cdRatio = Number.isFinite(lambda) ? lambda : 1.0;
+  }
+
+  /**
+   * Set the solid surface color (and optional edge color) of the cube.
+   * @param {number} colorHex
+   * @param {number|null} [edgeColorHex=null]
+   */
+  setColor(colorHex, edgeColorHex = null) {
+    this.colors.default = colorHex;
+    if (edgeColorHex !== null) {
+      this.customEdgeColor = edgeColorHex;
+    }
+    this._updateVisuals();
   }
 
   /**
@@ -508,14 +577,22 @@ export class InteractiveCube {
       this.material.emissiveIntensity = 0.0;
     }
     this.edgesMaterial.color.setHex(
-      this.weightType === 'light'
+      this.customEdgeColor !== null
+        ? this.customEdgeColor
+        : this.weightType === 'light'
         ? 0xbae6fd
         : this.weightType === 'heavy'
         ? 0x94a3b8
         : 0xffffff
     );
     this.edgesMaterial.opacity =
-      this.weightType === 'light' ? 0.6 : this.weightType === 'heavy' ? 0.7 : 0.4;
+      this.weightType === 'light'
+        ? 0.6
+        : this.weightType === 'heavy'
+        ? 0.7
+        : this.weightType === 'experiment'
+        ? 0.65
+        : 0.4;
   }
 
   /**

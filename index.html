@@ -351,6 +351,155 @@
         pointer-events: none;
         z-index: 10;
       }
+      .debug-hidden {
+        display: none !important;
+      }
+      .btn-experiment {
+        background: #0f766e;
+      }
+      .btn-experiment:hover {
+        background: #115e59;
+      }
+      #experiment-hud {
+        position: absolute;
+        top: 16px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 15;
+        display: none;
+      }
+      .experiment-hud-panel {
+        padding: 10px 20px;
+        gap: 18px;
+        border-radius: 10px;
+        background: rgba(24, 24, 27, 0.88);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+      }
+      .exp-hud-title {
+        font-size: 16px;
+        font-weight: 700;
+        color: #f4f4f5;
+        font-family: monospace;
+        letter-spacing: 0.4px;
+      }
+      .exp-hud-guide {
+        font-size: 14px;
+        color: #d4d4d8;
+      }
+      .exp-key-badge {
+        display: inline-block;
+        padding: 2px 7px;
+        border-radius: 4px;
+        background: #27272a;
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        font-family: monospace;
+        font-weight: 700;
+        color: #f4f4f5;
+      }
+      #experiment-iti-banner {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        z-index: 25;
+        display: none;
+        background: rgba(24, 24, 27, 0.92);
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        border-radius: 12px;
+        padding: 18px 36px;
+        color: #f4f4f5;
+        font-size: 20px;
+        font-weight: 700;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      }
+      .exp-modal-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 30;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        background: rgba(9, 9, 11, 0.78);
+        backdrop-filter: blur(6px);
+      }
+      .exp-modal-card {
+        width: 440px;
+        max-width: calc(100vw - 32px);
+        background: #18181b;
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        border-radius: 12px;
+        padding: 22px 24px;
+        color: #f4f4f5;
+        box-shadow: 0 20px 48px rgba(0, 0, 0, 0.55);
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .exp-modal-title {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 700;
+      }
+      .exp-modal-desc {
+        margin: 0;
+        font-size: 13px;
+        color: #a1a1aa;
+        line-height: 1.5;
+      }
+      .exp-field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .exp-field label {
+        font-size: 12px;
+        font-weight: 600;
+        color: #d4d4d8;
+      }
+      .exp-input,
+      .exp-select {
+        background: #27272a;
+        color: #f4f4f5;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 6px;
+        padding: 8px 10px;
+        font-size: 14px;
+        outline: none;
+      }
+      .exp-input:focus,
+      .exp-select:focus {
+        border-color: #38bdf8;
+      }
+      .exp-preview-box {
+        background: #27272a;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 6px;
+        padding: 8px 10px;
+        font-size: 12px;
+        color: #e4e4e7;
+        font-family: monospace;
+      }
+      .exp-modal-actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-top: 4px;
+      }
+      .exp-camera-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 10px;
+        border-radius: 6px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .exp-camera-status {
+        font-size: 12px;
+        color: #a1a1aa;
+      }
     </style>
   </head>
   <body>
@@ -359,11 +508,69 @@
       <div class="panel">
         <button id="toggle-camera-btn" class="btn" disabled>Initializing...</button>
         <button id="reset-cube-btn" class="btn btn-secondary">Reset Cubes</button>
+        <button id="toggle-mode-btn" class="btn btn-experiment">Experiment Mode</button>
         <div class="fps-group">
           <span class="fps-badge">Render: <span id="render-fps" class="fps-val fps-render">--</span> FPS</span>
           <span class="fps-badge">Inference: <span id="inference-fps" class="fps-val fps-inference">--</span> FPS</span>
           <span class="fps-badge">Pinch: <span id="grip-status" class="fps-val grip-val">--</span></span>
           <span class="fps-badge">Cube: <span id="cube-status" class="fps-val cube-val">Free</span></span>
+        </div>
+      </div>
+    </div>
+    <div id="experiment-hud">
+      <div class="panel experiment-hud-panel">
+        <span id="exp-hud-title" class="exp-hud-title">Trial: 1 / 24</span>
+        <span id="exp-hud-guide" class="exp-hud-guide">左が重い: <span class="exp-key-badge">←</span> キー / 右が重い: <span class="exp-key-badge">→</span> キー</span>
+        <button id="exp-next-step-btn" class="btn btn-secondary" style="display: none;">次へ (Step 2) →</button>
+      </div>
+    </div>
+    <div id="experiment-iti-banner">次の試行へ...</div>
+    <div id="experiment-setup-modal" class="exp-modal-backdrop">
+      <div class="exp-modal-card">
+        <h2 class="exp-modal-title">実験モード セットアップ (C/D比 検証)</h2>
+        <p class="exp-modal-desc">被験者IDと開始フェーズを設定し、カメラを起動してから実験を開始してください（実験中は <strong>H</strong> キーでデバッグUIを表示できます）。</p>
+        <div class="exp-field">
+          <label for="exp-participant-id">被験者ID (Participant ID)</label>
+          <input id="exp-participant-id" class="exp-input" type="text" value="P01" placeholder="P01" />
+        </div>
+        <div class="exp-field">
+          <label for="exp-start-phase">開始フェーズ (Phase)</label>
+          <select id="exp-start-phase" class="exp-select">
+            <option value="step1">Step 1: 自由探索フェーズ（白黒キューブ）</option>
+            <option value="step2">Step 2: 重さ弁別タスク（24試行 2AFC）</option>
+            <option value="step3">Step 3: 種明かし後の再検証（白黒キューブ）</option>
+          </select>
+        </div>
+        <div class="exp-field">
+          <label class="checkbox-label" for="exp-swap-sides">
+            <input type="checkbox" id="exp-swap-sides" class="custom-checkbox" />
+            <span>左右配置を反転（ID偶奇で自動設定 / 手動切替可）</span>
+          </label>
+          <label class="checkbox-label" for="exp-swap-color-cd">
+            <input type="checkbox" id="exp-swap-color-cd" class="custom-checkbox" />
+            <span>白黒のC/D比を反転（白=1.25 / 黒=0.75）</span>
+          </label>
+          <div id="exp-assignment-preview" class="exp-preview-box">
+            Step 1/3 割当: 左=白 (λ=0.75) / 右=黒 (λ=1.25)
+          </div>
+        </div>
+        <div class="exp-camera-row">
+          <span id="exp-camera-status" class="exp-camera-status">カメラ: 未起動</span>
+          <button id="exp-camera-btn" class="btn" disabled>Initializing...</button>
+        </div>
+        <div class="exp-modal-actions">
+          <button id="exp-exit-mode-btn" class="btn btn-secondary">Sandboxへ戻る</button>
+          <button id="exp-start-btn" class="btn">実験開始</button>
+        </div>
+      </div>
+    </div>
+    <div id="experiment-complete-modal" class="exp-modal-backdrop">
+      <div class="exp-modal-card">
+        <h2 class="exp-modal-title">Step 2（24試行）完了</h2>
+        <p id="exp-complete-desc" class="exp-modal-desc">全24試行のデータを CSV としてダウンロードしました。</p>
+        <div class="exp-modal-actions">
+          <button id="exp-download-csv-btn" class="btn btn-secondary">CSVを再ダウンロード</button>
+          <button id="exp-to-step3-btn" class="btn">Step 3（種明かし後の再検証）へ</button>
         </div>
       </div>
     </div>

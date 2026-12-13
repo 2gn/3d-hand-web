@@ -1,22 +1,57 @@
 import { App } from './app.js';
 import { HandDetector } from './handDetector.js';
 import { PresetManager, DEFAULT_PRESETS } from './presetManager.js';
+import {
+  ExperimentManager,
+  isParticipantIdEven,
+  computeExplorationAssignment,
+} from './experimentManager.js';
+
+const urlParams = new URLSearchParams(window.location.search);
+let currentMode = urlParams.get('mode') === 'experiment' ? 'experiment' : 'sandbox';
 
 // Initialize Three.js Application
 const container = document.getElementById('canvas-container');
-const app = new App(container);
+const app = new App(container, { mode: currentMode });
 
 // Preset Manager for Hand Multipliers
 const presetManager = new PresetManager();
 
 // UI Elements
+const uiOverlay = document.getElementById('ui-overlay');
+const multipliersOverlay = document.getElementById('multipliers-overlay');
+const hintOverlay = document.getElementById('hint-overlay');
 const toggleBtn = document.getElementById('toggle-camera-btn');
 const resetCubeBtn = document.getElementById('reset-cube-btn');
+const toggleModeBtn = document.getElementById('toggle-mode-btn');
 const renderFpsEl = document.getElementById('render-fps');
 const inferenceFpsEl = document.getElementById('inference-fps');
 const gripStatusEl = document.getElementById('grip-status');
 const cubeStatusEl = document.getElementById('cube-status');
 const webcamPreview = document.getElementById('webcam-preview');
+
+// Experiment UI Elements
+const experimentHud = document.getElementById('experiment-hud');
+const expHudTitle = document.getElementById('exp-hud-title');
+const expHudGuide = document.getElementById('exp-hud-guide');
+const expNextStepBtn = document.getElementById('exp-next-step-btn');
+const expItiBanner = document.getElementById('experiment-iti-banner');
+const expSetupModal = document.getElementById('experiment-setup-modal');
+const expParticipantInput = document.getElementById('exp-participant-id');
+const expStartPhaseSelect = document.getElementById('exp-start-phase');
+const expSwapSidesCheckbox = document.getElementById('exp-swap-sides');
+const expSwapColorCdCheckbox = document.getElementById('exp-swap-color-cd');
+const expAssignmentPreview = document.getElementById('exp-assignment-preview');
+const expCameraStatus = document.getElementById('exp-camera-status');
+const expCameraBtn = document.getElementById('exp-camera-btn');
+const expExitModeBtn = document.getElementById('exp-exit-mode-btn');
+const expStartBtn = document.getElementById('exp-start-btn');
+const expCompleteModal = document.getElementById('experiment-complete-modal');
+const expCompleteDesc = document.getElementById('exp-complete-desc');
+const expDownloadCsvBtn = document.getElementById('exp-download-csv-btn');
+const expToStep3Btn = document.getElementById('exp-to-step3-btn');
+
+let debugUiVisible = currentMode !== 'experiment';
 
 // Listen for Three.js render FPS updates
 app.onRenderFps((fps) => {
@@ -42,12 +77,6 @@ if (resetCubeBtn) {
     app.resetCubes();
   });
 }
-
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'r' || e.key === 'R') {
-    app.resetCubes();
-  }
-});
 
 // Motion Multipliers UI Controls (top right)
 const sliderX = document.getElementById('slider-x');
@@ -384,26 +413,34 @@ const handDetector = new HandDetector({ numHands: 1 });
 let inferenceFrameCount = 0;
 let lastInferenceFpsTime = performance.now();
 
-async function init() {
-  try {
-    await handDetector.initialize();
-    toggleBtn.disabled = false;
-    toggleBtn.textContent = 'Start Camera';
-  } catch (err) {
-    console.error('Failed to initialize HandDetector:', err);
-    toggleBtn.textContent = 'Init Failed';
+function syncCameraButtons({ disabled, label, active, statusText }) {
+  if (toggleBtn) {
+    toggleBtn.disabled = disabled;
+    toggleBtn.textContent = label;
+    toggleBtn.classList.toggle('active', Boolean(active));
+  }
+  if (expCameraBtn) {
+    expCameraBtn.disabled = disabled;
+    expCameraBtn.textContent = label;
+    expCameraBtn.classList.toggle('active', Boolean(active));
+  }
+  if (expCameraStatus && statusText) {
+    expCameraStatus.textContent = statusText;
   }
 }
 
-init();
+async function toggleCamera() {
+  app.unlockAudio();
 
-// Toggle webcam and detection
-toggleBtn.addEventListener('click', async () => {
   if (handDetector.isStreaming) {
     handDetector.stopWebcam();
     webcamPreview.style.display = 'none';
-    toggleBtn.textContent = 'Start Camera';
-    toggleBtn.classList.remove('active');
+    syncCameraButtons({
+      disabled: false,
+      label: 'Start Camera',
+      active: false,
+      statusText: 'カメラ: 未起動',
+    });
     inferenceFpsEl.textContent = '--';
     gripStatusEl.textContent = '--';
     gripStatusEl.className = 'fps-val grip-val';
@@ -411,8 +448,12 @@ toggleBtn.addEventListener('click', async () => {
     app.clearHands();
   } else {
     try {
-      toggleBtn.disabled = true;
-      toggleBtn.textContent = 'Starting Camera...';
+      syncCameraButtons({
+        disabled: true,
+        label: 'Starting Camera...',
+        active: false,
+        statusText: 'カメラ: 起動中...',
+      });
       webcamPreview.style.display = 'block';
       inferenceFrameCount = 0;
       lastInferenceFpsTime = performance.now();
@@ -446,17 +487,251 @@ toggleBtn.addEventListener('click', async () => {
         },
       });
 
-      toggleBtn.disabled = false;
-      toggleBtn.textContent = 'Stop Camera';
-      toggleBtn.classList.add('active');
+      syncCameraButtons({
+        disabled: false,
+        label: 'Stop Camera',
+        active: true,
+        statusText: 'カメラ: 起動中 (OK)',
+      });
     } catch (err) {
       console.error('Camera access error:', err);
-      toggleBtn.disabled = false;
-      toggleBtn.textContent = 'Start Camera';
+      syncCameraButtons({
+        disabled: false,
+        label: 'Start Camera',
+        active: false,
+        statusText: 'カメラ: エラー',
+      });
       webcamPreview.style.display = 'none';
       inferenceFpsEl.textContent = '--';
       gripStatusEl.textContent = '--';
       gripStatusEl.className = 'fps-val grip-val';
     }
   }
+}
+
+async function init() {
+  try {
+    await handDetector.initialize();
+    syncCameraButtons({
+      disabled: false,
+      label: 'Start Camera',
+      active: false,
+      statusText: 'カメラ: 準備完了',
+    });
+  } catch (err) {
+    console.error('Failed to initialize HandDetector:', err);
+    syncCameraButtons({
+      disabled: true,
+      label: 'Init Failed',
+      active: false,
+      statusText: 'カメラ: 初期化失敗',
+    });
+  }
+}
+
+init();
+
+// Toggle webcam and detection
+toggleBtn?.addEventListener('click', toggleCamera);
+expCameraBtn?.addEventListener('click', toggleCamera);
+
+// --- Experiment Mode UI & Lifecycle ---
+function updateDebugUiVisibility() {
+  const showDebug = currentMode === 'sandbox' || debugUiVisible;
+  uiOverlay?.classList.toggle('debug-hidden', !showDebug);
+  multipliersOverlay?.classList.toggle('debug-hidden', !showDebug);
+  hintOverlay?.classList.toggle('debug-hidden', !showDebug);
+  webcamPreview?.classList.toggle('debug-hidden', !showDebug);
+}
+
+function updateAssignmentPreview() {
+  if (!expAssignmentPreview) return;
+  const swapSides = Boolean(expSwapSidesCheckbox?.checked);
+  const swapColorCd = Boolean(expSwapColorCdCheckbox?.checked);
+  const { left, right } = computeExplorationAssignment({ swapSides, swapColorCd });
+  expAssignmentPreview.textContent = `Step 1/3 割当: 左=${left.colorLabel} λ=${left.cdRatio} / 右=${right.colorLabel} λ=${right.cdRatio}`;
+}
+
+function renderExperimentState(state) {
+  if (currentMode !== 'experiment') {
+    if (experimentHud) experimentHud.style.display = 'none';
+    if (expItiBanner) expItiBanner.style.display = 'none';
+    if (expSetupModal) expSetupModal.style.display = 'none';
+    if (expCompleteModal) expCompleteModal.style.display = 'none';
+    return;
+  }
+
+  const { phase, trialNumber, totalTrials, lastCsvFilename } = state;
+
+  if (expSetupModal) {
+    expSetupModal.style.display = phase === 'setup' ? 'flex' : 'none';
+  }
+  if (expCompleteModal) {
+    expCompleteModal.style.display = phase === 'step2_complete' ? 'flex' : 'none';
+  }
+  if (expItiBanner) {
+    expItiBanner.style.display = phase === 'step2_iti' ? 'block' : 'none';
+  }
+  if (expCompleteDesc && lastCsvFilename) {
+    expCompleteDesc.textContent = `全24試行のデータを "${lastCsvFilename}" としてダウンロードしました。`;
+  }
+
+  if (!experimentHud) return;
+
+  if (phase === 'setup' || phase === 'step2_complete') {
+    experimentHud.style.display = 'none';
+    return;
+  }
+
+  experimentHud.style.display = 'block';
+
+  if (phase === 'step1') {
+    expHudTitle.textContent = 'Step 1: 自由探索フェーズ';
+    expHudGuide.textContent = '左右のキューブを持ち上げて比較してください';
+    if (expNextStepBtn) {
+      expNextStepBtn.style.display = 'inline-block';
+      expNextStepBtn.textContent = '次へ (Step 2) →';
+    }
+  } else if (phase === 'step2' || phase === 'step2_iti') {
+    expHudTitle.textContent = `Trial: ${trialNumber} / ${totalTrials}`;
+    expHudGuide.innerHTML =
+      '左が重い: <span class="exp-key-badge">←</span> キー / 右が重い: <span class="exp-key-badge">→</span> キー';
+    if (expNextStepBtn) {
+      expNextStepBtn.style.display = 'none';
+    }
+  } else if (phase === 'step3') {
+    expHudTitle.textContent = 'Step 3: 種明かし後の再検証';
+    expHudGuide.textContent = '同じ白黒キューブの感覚を再確認してください';
+    if (expNextStepBtn) {
+      expNextStepBtn.style.display = 'inline-block';
+      expNextStepBtn.textContent = 'セットアップに戻る';
+    }
+  }
+}
+
+const experimentManager = new ExperimentManager({
+  app,
+  onStateChange: renderExperimentState,
 });
+
+function applyCalibrationForMode(mode) {
+  if (mode === 'experiment') {
+    // Keep neutral 1.0x multipliers in Experiment Mode so C/D ratio λ is unconfounded
+    updateMultiplier('x', 1.0, true, false);
+    updateMultiplier('y', 1.0, true, false);
+    updateMultiplier('z', 1.0, true, false);
+  } else {
+    const active = presetManager.loadActiveState();
+    if (active) {
+      updateMultiplier('x', active.values.x, true, false);
+      updateMultiplier('y', active.values.y, true, false);
+      updateMultiplier('z', active.values.z, true, false);
+    }
+  }
+}
+
+function setAppMode(nextMode) {
+  const normalized = nextMode === 'experiment' ? 'experiment' : 'sandbox';
+  currentMode = normalized;
+  app.setMode(normalized);
+  applyCalibrationForMode(normalized);
+
+  const url = new URL(window.location.href);
+  if (normalized === 'experiment') {
+    url.searchParams.set('mode', 'experiment');
+    debugUiVisible = false;
+    if (toggleModeBtn) toggleModeBtn.textContent = 'Sandbox Mode';
+    experimentManager.resetToSetup();
+  } else {
+    url.searchParams.delete('mode');
+    debugUiVisible = true;
+    if (toggleModeBtn) toggleModeBtn.textContent = 'Experiment Mode';
+    renderExperimentState(experimentManager.getState());
+  }
+  window.history.replaceState({}, '', url);
+  updateDebugUiVisibility();
+}
+
+// Participant ID input automatically sets Left/Right counterbalance parity (odd=off, even=on)
+if (expParticipantInput) {
+  const syncParityFromId = () => {
+    if (expSwapSidesCheckbox) {
+      expSwapSidesCheckbox.checked = isParticipantIdEven(expParticipantInput.value);
+    }
+    updateAssignmentPreview();
+  };
+  expParticipantInput.addEventListener('input', syncParityFromId);
+  syncParityFromId();
+}
+
+expSwapSidesCheckbox?.addEventListener('change', updateAssignmentPreview);
+expSwapColorCdCheckbox?.addEventListener('change', updateAssignmentPreview);
+
+expStartBtn?.addEventListener('click', () => {
+  app.unlockAudio();
+  experimentManager.startExperiment({
+    participantId: expParticipantInput?.value || 'P01',
+    startPhase: expStartPhaseSelect?.value || 'step1',
+    swapSides: Boolean(expSwapSidesCheckbox?.checked),
+    swapColorCd: Boolean(expSwapColorCdCheckbox?.checked),
+  });
+});
+
+expNextStepBtn?.addEventListener('click', () => {
+  app.unlockAudio();
+  experimentManager.advancePhase();
+});
+
+expDownloadCsvBtn?.addEventListener('click', () => {
+  experimentManager.downloadCsv();
+});
+
+expToStep3Btn?.addEventListener('click', () => {
+  app.unlockAudio();
+  experimentManager.advancePhase();
+});
+
+toggleModeBtn?.addEventListener('click', () => {
+  setAppMode(currentMode === 'experiment' ? 'sandbox' : 'experiment');
+});
+
+expExitModeBtn?.addEventListener('click', () => {
+  setAppMode('sandbox');
+});
+
+// Keyboard shortcuts: 'R' reset cubes, 'H' toggle debug UI in experiment mode, ArrowLeft/ArrowRight 2AFC response
+window.addEventListener('keydown', (e) => {
+  const tag = e.target?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+  if (e.key === 'r' || e.key === 'R') {
+    app.resetCubes();
+    return;
+  }
+
+  if (currentMode === 'experiment') {
+    if (e.key === 'h' || e.key === 'H') {
+      debugUiVisible = !debugUiVisible;
+      updateDebugUiVisibility();
+      return;
+    }
+
+    if (!e.repeat && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      if (experimentManager.phase === 'step2') {
+        e.preventDefault();
+        app.unlockAudio();
+        experimentManager.submitResponse(e.key === 'ArrowLeft' ? 'left' : 'right');
+      }
+    }
+  }
+});
+
+// Initialize mode UI on startup
+if (currentMode === 'experiment') {
+  applyCalibrationForMode('experiment');
+  if (toggleModeBtn) toggleModeBtn.textContent = 'Sandbox Mode';
+  experimentManager.resetToSetup();
+} else {
+  if (toggleModeBtn) toggleModeBtn.textContent = 'Experiment Mode';
+}
+updateDebugUiVisibility();
