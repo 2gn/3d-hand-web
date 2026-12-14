@@ -125,6 +125,9 @@ export class App {
     // Flag to flip Z-axis motion and hand direction (without moving camera)
     this.flipZ = false;
 
+    // Lock calibration settings while an experiment is actively running
+    this.settingsLocked = false;
+
     this._onResize = this._onResize.bind(this);
 
     this.init();
@@ -289,6 +292,7 @@ export class App {
     if (this.mode === nextMode) return;
 
     this.clearHands();
+    this.settingsLocked = false;
     this.mode = nextMode;
 
     for (let i = 0; i < this.handMeshes.length; i++) {
@@ -1114,11 +1118,20 @@ export class App {
   }
 
   /**
+   * Lock or unlock calibration settings (multipliers, offsets, flipZ, stickiness).
+   * @param {boolean} locked
+   */
+  setSettingsLocked(locked) {
+    this.settingsLocked = Boolean(locked);
+  }
+
+  /**
    * Set motion multiplier for a specific axis ('x' | 'y' | 'z').
    * @param {'x'|'y'|'z'} axis
    * @param {number} value
    */
   setMovementMultiplier(axis, value) {
+    if (this.settingsLocked) return;
     if (axis in this.multipliers) {
       this.multipliers[axis] = Math.max(0.1, Math.min(10.0, parseFloat(value) || 1.0));
     }
@@ -1129,6 +1142,7 @@ export class App {
    * @param {{x?: number, y?: number, z?: number}} multipliers
    */
   setMovementMultipliers(multipliers = {}) {
+    if (this.settingsLocked) return;
     if (multipliers.x !== undefined) this.setMovementMultiplier('x', multipliers.x);
     if (multipliers.y !== undefined) this.setMovementMultiplier('y', multipliers.y);
     if (multipliers.z !== undefined) this.setMovementMultiplier('z', multipliers.z);
@@ -1140,6 +1154,7 @@ export class App {
    * @param {number} value
    */
   setHandOffset(axis, value) {
+    if (this.settingsLocked) return;
     if (axis in this.offsets) {
       this.offsets[axis] = Math.max(-5.0, Math.min(5.0, parseFloat(value) || 0.0));
     }
@@ -1150,6 +1165,7 @@ export class App {
    * @param {{x?: number, y?: number, z?: number}} offsets
    */
   setHandOffsets(offsets = {}) {
+    if (this.settingsLocked) return;
     if (offsets.x !== undefined) this.setHandOffset('x', offsets.x);
     if (offsets.y !== undefined) this.setHandOffset('y', offsets.y);
     if (offsets.z !== undefined) this.setHandOffset('z', offsets.z);
@@ -1160,6 +1176,7 @@ export class App {
    * @param {boolean} flip
    */
   setFlipZ(flip) {
+    if (this.settingsLocked) return;
     this.flipZ = Boolean(flip);
   }
 
@@ -1168,6 +1185,7 @@ export class App {
    * @param {number} frames Number of frames (0 = immediate release / no stickiness)
    */
   setStickiness(frames) {
+    if (this.settingsLocked) return;
     this.stickiness = Math.max(0, Math.round(Number(frames) || 0));
     if (this.cubes) {
       for (let i = 0; i < this.cubes.length; i++) {

@@ -112,10 +112,11 @@ export class ExperimentManager {
     this.app = app;
     this.onStateChange = onStateChange;
 
-    this.phase = 'setup'; // 'setup' | 'step1' | 'step2' | 'step2_iti' | 'step2_complete' | 'step3'
+    this.phase = 'setup'; // 'setup' | 'calibration' | 'step1' | 'step2' | 'step2_iti' | 'step2_complete' | 'step3'
     this.participantId = 'P01';
     this.swapSides = false;
     this.swapColorCd = false;
+    this.configuredViaSetup = false;
 
     this.trials = [];
     this.currentTrialIndex = 0;
@@ -126,15 +127,54 @@ export class ExperimentManager {
   }
 
   /**
+   * Whether calibration settings (offsets, multipliers, stickiness, flipZ, presets)
+   * must be locked because the experiment is actively running.
+   * @returns {boolean}
+   */
+  isSettingsLocked() {
+    return (
+      this.phase === 'step1' ||
+      this.phase === 'step2' ||
+      this.phase === 'step2_iti' ||
+      this.phase === 'step2_complete' ||
+      this.phase === 'step3'
+    );
+  }
+
+  /**
    * Reset state back to the Setup screen without touching mode.
    */
   resetToSetup() {
     this._clearItiTimer();
     this.phase = 'setup';
+    this.configuredViaSetup = false;
     this.trials = [];
     this.currentTrialIndex = 0;
     this.trialStartTime = 0;
     this.records = [];
+    this.app?.setSettingsLocked?.(false);
+    this._notifyState();
+  }
+
+  /**
+   * Enter pre-experiment Calibration phase where hand offsets & settings can be adjusted freely
+   * with neutral Gray cubes (λ=1.0) before locking settings for the experiment.
+   * @param {Object} [options]
+   * @param {boolean} [options.fromSetup=false]
+   */
+  startCalibration({ fromSetup = false } = {}) {
+    this._clearItiTimer();
+    this.phase = 'calibration';
+    this.configuredViaSetup = Boolean(fromSetup);
+    this.app?.setSettingsLocked?.(false);
+    this.app?.configureExperimentCubes({
+      leftCdRatio: STANDARD_CD_RATIO,
+      rightCdRatio: STANDARD_CD_RATIO,
+      leftColor: CUBE_COLORS.gray.hex,
+      rightColor: CUBE_COLORS.gray.hex,
+      leftEdgeColor: CUBE_COLORS.gray.edge,
+      rightEdgeColor: CUBE_COLORS.gray.edge,
+    });
     this._notifyState();
   }
 
@@ -142,7 +182,7 @@ export class ExperimentManager {
    * Start the experiment from the setup modal configuration.
    * @param {Object} config
    * @param {string} config.participantId
-   * @param {'step1'|'step2'|'step3'} [config.startPhase='step1']
+   * @param {'calibration'|'step1'|'step2'|'step3'} [config.startPhase='step1']
    * @param {boolean} [config.swapSides=false]
    * @param {boolean} [config.swapColorCd=false]
    */
@@ -161,7 +201,9 @@ export class ExperimentManager {
 
     this.app?.unlockAudio?.();
 
-    if (startPhase === 'step2') {
+    if (startPhase === 'calibration') {
+      this.startCalibration({ fromSetup: true });
+    } else if (startPhase === 'step2') {
       this.startStep2();
     } else if (startPhase === 'step3') {
       this.startStep3();
@@ -176,6 +218,7 @@ export class ExperimentManager {
   startStep1() {
     this._clearItiTimer();
     this.phase = 'step1';
+    this.app?.setSettingsLocked?.(true);
     this._loadExplorationCubes();
     this._notifyState();
   }
@@ -185,6 +228,7 @@ export class ExperimentManager {
    */
   startStep2() {
     this._clearItiTimer();
+    this.app?.setSettingsLocked?.(true);
     this.trials = generate2AFCTrials();
     this.currentTrialIndex = 0;
     this.records = [];
@@ -197,15 +241,22 @@ export class ExperimentManager {
   startStep3() {
     this._clearItiTimer();
     this.phase = 'step3';
+    this.app?.setSettingsLocked?.(true);
     this._loadExplorationCubes();
     this._notifyState();
   }
 
   /**
-   * Advance from Step 1 -> Step 2, or Step 2 complete -> Step 3.
+   * Advance from Calibration -> Step 1 (or Setup), Step 1 -> Step 2, Step 2 complete -> Step 3.
    */
   advancePhase() {
-    if (this.phase === 'step1') {
+    if (this.phase === 'calibration') {
+      if (this.configuredViaSetup) {
+        this.startStep1();
+      } else {
+        this.resetToSetup();
+      }
+    } else if (this.phase === 'step1') {
       this.startStep2();
     } else if (this.phase === 'step2_complete') {
       this.startStep3();
@@ -377,6 +428,8 @@ export class ExperimentManager {
     });
     return {
       phase: this.phase,
+      settingsLocked: this.isSettingsLocked(),
+      configuredViaSetup: this.configuredViaSetup,
       participantId: this.participantId,
       swapSides: this.swapSides,
       swapColorCd: this.swapColorCd,

@@ -8,7 +8,11 @@ import {
 } from './experimentManager.js';
 
 const urlParams = new URLSearchParams(window.location.search);
-let currentMode = urlParams.get('mode') === 'experiment' ? 'experiment' : 'sandbox';
+const initialPhaseParam = urlParams.get('phase');
+let currentMode =
+  urlParams.get('mode') === 'experiment' || initialPhaseParam === 'calibration'
+    ? 'experiment'
+    : 'sandbox';
 
 // Initialize Three.js Application
 const container = document.getElementById('canvas-container');
@@ -20,6 +24,7 @@ const presetManager = new PresetManager();
 // UI Elements
 const uiOverlay = document.getElementById('ui-overlay');
 const multipliersOverlay = document.getElementById('multipliers-overlay');
+const multipliersPanel = document.getElementById('multipliers-panel');
 const hintOverlay = document.getElementById('hint-overlay');
 const toggleBtn = document.getElementById('toggle-camera-btn');
 const resetCubeBtn = document.getElementById('reset-cube-btn');
@@ -133,6 +138,7 @@ function getCurrentStickinessValue() {
 }
 
 function updateMultiplier(axis, value, syncSlider = false, autoSave = true) {
+  if (app.settingsLocked) return;
   const num = Math.round(parseFloat(value) * 10) / 10;
   app.setMovementMultiplier(axis, num);
 
@@ -158,6 +164,7 @@ function updateMultiplier(axis, value, syncSlider = false, autoSave = true) {
 }
 
 function updateOffset(axis, value, syncSlider = false, autoSave = true) {
+  if (app.settingsLocked) return;
   const num = Math.round(parseFloat(value) * 100) / 100;
   app.setHandOffset(axis, num);
   const sign = num > 0 ? '+' : '';
@@ -185,6 +192,7 @@ function updateOffset(axis, value, syncSlider = false, autoSave = true) {
 }
 
 function updateStickiness(value, syncSlider = false, autoSave = true) {
+  if (app.settingsLocked) return;
   const frames = Math.max(0, Math.min(30, Math.round(parseFloat(value) || 0)));
   app.setStickiness(frames);
 
@@ -267,6 +275,7 @@ function syncPresetDropdownSelection(values, offsets, flipZ = null, stickiness =
 }
 
 function applyPresetById(presetId) {
+  if (app.settingsLocked) return;
   const preset = presetManager.getPresetById(presetId);
   if (!preset) return;
 
@@ -312,6 +321,7 @@ if (presetSelect) {
 // Save preset button handler
 if (savePresetBtn) {
   savePresetBtn.addEventListener('click', () => {
+    if (app.settingsLocked) return;
     const curMult = getCurrentMultiplierValues();
     const curOff = getCurrentOffsetValues();
     const curFlipZ = getFlipZValue();
@@ -333,6 +343,7 @@ if (savePresetBtn) {
 // Delete custom preset button handler
 if (deletePresetBtn) {
   deletePresetBtn.addEventListener('click', () => {
+    if (app.settingsLocked) return;
     const currentId = presetSelect?.value;
     if (!currentId || !currentId.startsWith('custom_')) return;
 
@@ -369,6 +380,10 @@ if (sliderStickiness) {
 // Flip Z checkbox change handler
 if (flipZCheckbox) {
   flipZCheckbox.addEventListener('change', (e) => {
+    if (app.settingsLocked) {
+      e.target.checked = app.flipZ;
+      return;
+    }
     const isChecked = e.target.checked;
     app.setFlipZ(isChecked);
     const curMult = getCurrentMultiplierValues();
@@ -536,12 +551,42 @@ toggleBtn?.addEventListener('click', toggleCamera);
 expCameraBtn?.addEventListener('click', toggleCamera);
 
 // --- Experiment Mode UI & Lifecycle ---
+let isCalibrationPhase = false;
+
+function setCalibrationControlsLocked(locked) {
+  const isLocked = Boolean(locked);
+  if (multipliersPanel) {
+    multipliersPanel.classList.toggle('calibration-locked', isLocked);
+    const controls = multipliersPanel.querySelectorAll('input, select, button');
+    controls.forEach((el) => {
+      el.disabled = isLocked;
+    });
+  }
+}
+
 function updateDebugUiVisibility() {
-  const showDebug = currentMode === 'sandbox' || debugUiVisible;
-  uiOverlay?.classList.toggle('debug-hidden', !showDebug);
-  multipliersOverlay?.classList.toggle('debug-hidden', !showDebug);
-  hintOverlay?.classList.toggle('debug-hidden', !showDebug);
-  webcamPreview?.classList.toggle('debug-hidden', !showDebug);
+  const inCalibration = currentMode === 'experiment' && isCalibrationPhase;
+  const showAllDebug = currentMode === 'sandbox' || debugUiVisible;
+  uiOverlay?.classList.toggle('debug-hidden', !(showAllDebug || inCalibration));
+  multipliersOverlay?.classList.toggle('debug-hidden', !(showAllDebug || inCalibration));
+  hintOverlay?.classList.toggle('debug-hidden', !showAllDebug);
+  webcamPreview?.classList.toggle('debug-hidden', !(showAllDebug || inCalibration));
+}
+
+function syncPhaseUrlParam(phase) {
+  const url = new URL(window.location.href);
+  if (currentMode !== 'experiment') {
+    url.searchParams.delete('mode');
+    url.searchParams.delete('phase');
+  } else {
+    url.searchParams.set('mode', 'experiment');
+    if (phase === 'calibration' || phase === 'step1' || phase === 'step2' || phase === 'step3') {
+      url.searchParams.set('phase', phase);
+    } else if (phase === 'setup') {
+      url.searchParams.delete('phase');
+    }
+  }
+  window.history.replaceState({}, '', url);
 }
 
 function updateAssignmentPreview() {
@@ -554,14 +599,29 @@ function updateAssignmentPreview() {
 
 function renderExperimentState(state) {
   if (currentMode !== 'experiment') {
+    isCalibrationPhase = false;
+    setCalibrationControlsLocked(false);
     if (experimentHud) experimentHud.style.display = 'none';
     if (expItiBanner) expItiBanner.style.display = 'none';
     if (expSetupModal) expSetupModal.style.display = 'none';
     if (expCompleteModal) expCompleteModal.style.display = 'none';
+    updateDebugUiVisibility();
     return;
   }
 
-  const { phase, trialNumber, totalTrials, lastCsvFilename } = state;
+  const {
+    phase,
+    settingsLocked,
+    configuredViaSetup,
+    trialNumber,
+    totalTrials,
+    lastCsvFilename,
+  } = state;
+
+  isCalibrationPhase = phase === 'calibration';
+  setCalibrationControlsLocked(settingsLocked);
+  updateDebugUiVisibility();
+  syncPhaseUrlParam(phase);
 
   if (expSetupModal) {
     expSetupModal.style.display = phase === 'setup' ? 'flex' : 'none';
@@ -585,7 +645,16 @@ function renderExperimentState(state) {
 
   experimentHud.style.display = 'block';
 
-  if (phase === 'step1') {
+  if (phase === 'calibration') {
+    expHudTitle.textContent = 'Calibration: 事前キャリブレーション';
+    expHudGuide.textContent = '右上のパネルでオフセット等を調整してください（実験開始後は変更不可）';
+    if (expNextStepBtn) {
+      expNextStepBtn.style.display = 'inline-block';
+      expNextStepBtn.textContent = configuredViaSetup
+        ? '設定を確定して Step 1 へ →'
+        : '設定を確定してセットアップへ →';
+    }
+  } else if (phase === 'step1') {
     expHudTitle.textContent = 'Step 1: 自由探索フェーズ';
     expHudGuide.textContent = '左右のキューブを持ち上げて比較してください';
     if (expNextStepBtn) {
@@ -616,11 +685,14 @@ const experimentManager = new ExperimentManager({
 
 function applyCalibrationForMode(mode) {
   if (mode === 'experiment') {
+    app.setSettingsLocked(false);
     // Keep neutral 1.0x multipliers in Experiment Mode so C/D ratio λ is unconfounded
     updateMultiplier('x', 1.0, true, false);
     updateMultiplier('y', 1.0, true, false);
     updateMultiplier('z', 1.0, true, false);
   } else {
+    app.setSettingsLocked(false);
+    setCalibrationControlsLocked(false);
     const active = presetManager.loadActiveState();
     if (active) {
       updateMultiplier('x', active.values.x, true, false);
@@ -636,19 +708,16 @@ function setAppMode(nextMode) {
   app.setMode(normalized);
   applyCalibrationForMode(normalized);
 
-  const url = new URL(window.location.href);
   if (normalized === 'experiment') {
-    url.searchParams.set('mode', 'experiment');
     debugUiVisible = false;
     if (toggleModeBtn) toggleModeBtn.textContent = 'Sandbox Mode';
     experimentManager.resetToSetup();
   } else {
-    url.searchParams.delete('mode');
     debugUiVisible = true;
     if (toggleModeBtn) toggleModeBtn.textContent = 'Experiment Mode';
     renderExperimentState(experimentManager.getState());
   }
-  window.history.replaceState({}, '', url);
+  syncPhaseUrlParam(normalized === 'experiment' ? experimentManager.phase : null);
   updateDebugUiVisibility();
 }
 
@@ -671,7 +740,7 @@ expStartBtn?.addEventListener('click', () => {
   app.unlockAudio();
   experimentManager.startExperiment({
     participantId: expParticipantInput?.value || 'P01',
-    startPhase: expStartPhaseSelect?.value || 'step1',
+    startPhase: expStartPhaseSelect?.value || 'calibration',
     swapSides: Boolean(expSwapSidesCheckbox?.checked),
     swapColorCd: Boolean(expSwapColorCdCheckbox?.checked),
   });
@@ -730,7 +799,17 @@ window.addEventListener('keydown', (e) => {
 if (currentMode === 'experiment') {
   applyCalibrationForMode('experiment');
   if (toggleModeBtn) toggleModeBtn.textContent = 'Sandbox Mode';
-  experimentManager.resetToSetup();
+  if (initialPhaseParam === 'calibration') {
+    experimentManager.startCalibration({ fromSetup: false });
+  } else {
+    if (
+      expStartPhaseSelect &&
+      (initialPhaseParam === 'step1' || initialPhaseParam === 'step2' || initialPhaseParam === 'step3')
+    ) {
+      expStartPhaseSelect.value = initialPhaseParam;
+    }
+    experimentManager.resetToSetup();
+  }
 } else {
   if (toggleModeBtn) toggleModeBtn.textContent = 'Experiment Mode';
 }

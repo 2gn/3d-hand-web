@@ -500,6 +500,26 @@
         font-size: 12px;
         color: #a1a1aa;
       }
+      #calibration-locked-banner {
+        display: none;
+        font-size: 11px;
+        font-weight: 600;
+        color: #fbbf24;
+        background: rgba(245, 158, 11, 0.14);
+        border: 1px solid rgba(245, 158, 11, 0.35);
+        border-radius: 5px;
+        padding: 5px 8px;
+        text-align: center;
+      }
+      .multipliers-panel.calibration-locked #calibration-locked-banner {
+        display: block;
+      }
+      .multipliers-panel.calibration-locked input:disabled,
+      .multipliers-panel.calibration-locked select:disabled,
+      .multipliers-panel.calibration-locked button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
     </style>
   </head>
   <body>
@@ -536,6 +556,7 @@
         <div class="exp-field">
           <label for="exp-start-phase">開始フェーズ (Phase)</label>
           <select id="exp-start-phase" class="exp-select">
+            <option value="calibration" selected>Calibration: 事前キャリブレーション（オフセット・設定調整）</option>
             <option value="step1">Step 1: 自由探索フェーズ（白黒キューブ）</option>
             <option value="step2">Step 2: 重さ弁別タスク（24試行 2AFC）</option>
             <option value="step3">Step 3: 種明かし後の再検証（白黒キューブ）</option>
@@ -575,11 +596,12 @@
       </div>
     </div>
     <div id="multipliers-overlay">
-      <div class="panel multipliers-panel">
+      <div id="multipliers-panel" class="panel multipliers-panel">
         <div class="multipliers-header">
           <span class="multipliers-title">Hand Calibration</span>
           <button id="reset-multipliers-btn" class="btn-icon" title="Reset all to default">↺</button>
         </div>
+        <div id="calibration-locked-banner">🔒 実験中は設定を変更できません</div>
         <div class="section-subtitle">Sensitivity Multipliers</div>
         <div class="slider-row">
           <span class="axis-label axis-x">X</span>
