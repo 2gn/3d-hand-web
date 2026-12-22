@@ -38,6 +38,7 @@ export const EXPERIMENT_CONFIG = {
 
 import { HandExtrapolator } from './handExtrapolator.js';
 import { InteractiveCube } from './interactiveCube.js';
+import { InteractiveSwitchBoard } from './interactiveSwitches.js';
 import spongeTextureUrl from './resources/images/sponge.jpg';
 import woodTextureUrl from './resources/images/wood.jpg';
 import metalTextureUrl from './resources/images/metal.png';
@@ -79,6 +80,10 @@ export class App {
     this.cubes = [];
     this.leftCube = null;
     this.rightCube = null;
+    this.switchBoard = null;
+    this._raycaster = new THREE.Raycaster();
+    this._pointerNdc = new THREE.Vector2();
+    this._roomLightOn = true;
     this.experimentVisuals = [];
     this.experimentPairs = [];
     this.ambientLight = null;
@@ -129,6 +134,7 @@ export class App {
     this.settingsLocked = false;
 
     this._onResize = this._onResize.bind(this);
+    this._onPointerDown = this._onPointerDown.bind(this);
 
     this.init();
   }
@@ -201,6 +207,9 @@ export class App {
    */
   _initEvents() {
     window.addEventListener('resize', this._onResize);
+    if (this.renderer?.domElement) {
+      this.renderer.domElement.addEventListener('pointerdown', this._onPointerDown);
+    }
   }
 
   /**
@@ -316,6 +325,11 @@ export class App {
     this.leftCube = null;
     this.rightCube = null;
 
+    if (this.switchBoard) {
+      this.switchBoard.dispose();
+      this.switchBoard = null;
+    }
+
     if (this.experimentVisuals) {
       this.experimentVisuals.forEach((obj) => {
         if (obj.geometry) obj.geometry.dispose();
@@ -328,7 +342,21 @@ export class App {
   }
 
   /**
-   * Build cubes, camera framing, and guides for the active mode.
+   * Frame camera cleanly for the vertical 3-switch panel on both mobile portrait and desktop.
+   * @private
+   */
+  _frameSandboxCamera() {
+    if (!this.camera || !this.controls) return;
+    const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
+    // Pull back slightly on narrow portrait screens so all 3 switches fit comfortably
+    const distZ = aspect < 0.75 ? 4.9 : aspect < 1.0 ? 4.1 : 3.5;
+    this.camera.position.set(0, 0.02, distZ);
+    this.controls.target.set(0, -0.02, 0);
+    this.controls.update();
+  }
+
+  /**
+   * Build cubes, switch board, camera framing, and guides for the active mode.
    * @private
    */
   _setupModeWorld() {
@@ -340,55 +368,31 @@ export class App {
   }
 
   /**
-   * Set up the 3-cube Sandbox world.
+   * Set up the 3 vertically stacked virtual switch demo (mobile-oriented default).
    * @private
    */
   _setupSandboxEntities() {
-    if (this.camera && this.controls) {
-      this.camera.position.set(0, 1.5, 3);
-      this.controls.target.set(0, 0, 0);
-      this.controls.update();
-    }
+    this._frameSandboxCamera();
 
-    // Interactive Cubes: Light (left), Normal (center), Heavy (right) side-by-side
-    this.lightCube = new InteractiveCube({
+    if (this.gridHelper) this.gridHelper.visible = false;
+    if (this.floor) this.floor.visible = false;
+
+    this._roomLightOn = true;
+    this.switchBoard = new InteractiveSwitchBoard({
       scene: this.scene,
-      world: this.physicsWorld,
-      RAPIER,
-      id: 'light',
-      name: 'Light Cube',
-      weightType: 'light',
-      spawnPos: new THREE.Vector3(-0.65, 1.2, 0),
-      ungrabGraceFrames: this.stickiness,
-      texture: spongeTextureUrl,
+      audioContextProvider: () => this._getAudioContext(),
+      onLightChange: (isOn) => {
+        this._roomLightOn = Boolean(isOn);
+      },
+      onStateChange: (stateText) => {
+        if (stateText !== this._lastCubeState) {
+          this._lastCubeState = stateText;
+          for (const cb of this._cubeStateCallbacks) {
+            cb(stateText);
+          }
+        }
+      },
     });
-
-    this.normalCube = new InteractiveCube({
-      scene: this.scene,
-      world: this.physicsWorld,
-      RAPIER,
-      id: 'normal',
-      name: 'Normal Cube',
-      weightType: 'normal',
-      spawnPos: new THREE.Vector3(0.0, 1.2, 0),
-      ungrabGraceFrames: this.stickiness,
-      texture: woodTextureUrl,
-    });
-
-    this.heavyCube = new InteractiveCube({
-      scene: this.scene,
-      world: this.physicsWorld,
-      RAPIER,
-      id: 'heavy',
-      name: 'Heavy Cube',
-      weightType: 'heavy',
-      spawnPos: new THREE.Vector3(0.65, 1.2, 0),
-      ungrabGraceFrames: this.stickiness,
-      texture: metalTextureUrl,
-    });
-
-    this.cubes = [this.lightCube, this.normalCube, this.heavyCube];
-    this.cube = this.normalCube;
   }
 
   /**
@@ -611,6 +615,37 @@ export class App {
         this._audioCtx.resume().catch(() => {});
       }
     } catch (_) {}
+  }
+
+  _getAudioContext() {
+    this.unlockAudio();
+    if (!this._audioCtx || this._audioCtx.state !== 'running') return null;
+    return this._audioCtx;
+  }
+
+  /**
+   * Handle mouse/touch tap on the 3D switches in sandbox mode.
+   * @param {PointerEvent} event
+   * @private
+   */
+  _onPointerDown(event) {
+    this.unlockAudio();
+    if (this.mode !== 'sandbox' || !this.switchBoard || !this.camera || !this.renderer) return;
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    this._pointerNdc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    this._pointerNdc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+    this._raycaster.setFromCamera(this._pointerNdc, this.camera);
+    const hits = this._raycaster.intersectObjects(this.switchBoard.hitMeshes, false);
+    if (hits.length > 0) {
+      const switchId = hits[0].object?.userData?.switchId;
+      if (switchId) {
+        this.switchBoard.triggerSwitch(switchId);
+      }
+    }
   }
 
   /**
@@ -852,6 +887,9 @@ export class App {
    * Reset all interactive cubes to their spawn positions.
    */
   resetCubes() {
+    if (this.switchBoard) {
+      this.switchBoard.reset();
+    }
     this.cubes.forEach((cube) => cube.reset());
     if (this.mode === 'experiment') {
       this.resetTargetMarkers();
@@ -930,6 +968,29 @@ export class App {
           meshGroup._lastBuiltThickness = meshGroup.currentThickness;
         }
       }
+    }
+
+    // Update sandbox switch board & room illumination toggle
+    if (this.mode === 'sandbox' && this.switchBoard) {
+      this.switchBoard.update(deltaTime, this.handMeshes);
+      const lightAlpha = 1 - Math.exp(-8 * dt);
+      if (this.directionalLight) {
+        const targetDir = this._roomLightOn ? 1.35 : 0.22;
+        this.directionalLight.intensity += (targetDir - this.directionalLight.intensity) * lightAlpha;
+      }
+      if (this.ambientLight) {
+        const targetAmb = this._roomLightOn ? 0.72 : 0.16;
+        this.ambientLight.intensity += (targetAmb - this.ambientLight.intensity) * lightAlpha;
+      }
+      if (this.scene?.background && this.scene.background.isColor) {
+        const targetHex = this._roomLightOn ? 0x1e222a : 0x0b0c10;
+        const targetColor = new THREE.Color(targetHex);
+        this.scene.background.lerp(targetColor, lightAlpha);
+      }
+      for (let i = 0; i < this.handMeshes.length; i++) {
+        this._updateHandVisuals(this.handMeshes[i]);
+      }
+      return;
     }
 
     // Step Rapier 3D physics simulation
@@ -1233,6 +1294,9 @@ export class App {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    if (this.mode === 'sandbox') {
+      this._frameSandboxCamera();
+    }
   }
 
   /**
@@ -1241,6 +1305,9 @@ export class App {
   dispose() {
     this.stop();
     window.removeEventListener('resize', this._onResize);
+    if (this.renderer?.domElement) {
+      this.renderer.domElement.removeEventListener('pointerdown', this._onPointerDown);
+    }
 
     this._disposeModeEntities();
 

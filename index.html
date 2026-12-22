@@ -1,57 +1,65 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ja">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#1e222a" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>3D Hand Web</title>
     <style>
       * {
         box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
       }
+      html,
       body {
         margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
         overflow: hidden;
-        background-color: #1a1a1a;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        background-color: #1e222a;
+        font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Noto Sans CJK JP', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        touch-action: none;
       }
       #canvas-container {
         width: 100vw;
-        height: 100vh;
+        height: 100dvh;
       }
+      /* Legacy top bar removed from default mobile view; shown only during experiment calibration if needed */
       #ui-overlay {
-        position: absolute;
-        top: 16px;
-        left: 16px;
-        z-index: 10;
-        display: flex;
-        align-items: center;
+        display: none;
       }
       .panel {
-        background: rgba(24, 24, 27, 0.85);
-        backdrop-filter: blur(8px);
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        border-radius: 8px;
-        padding: 8px 12px;
+        background: rgba(24, 24, 27, 0.88);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 12px;
+        padding: 10px 14px;
         display: flex;
         align-items: center;
         gap: 12px;
         color: #f4f4f5;
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
       }
       .btn {
         background: #4f46e5;
         color: white;
         border: none;
-        padding: 8px 16px;
-        font-size: 14px;
+        padding: 9px 14px;
+        font-size: 13px;
         font-weight: 600;
-        border-radius: 6px;
+        border-radius: 8px;
         cursor: pointer;
-        transition: background 0.2s;
+        transition: background 0.18s, transform 0.1s;
         white-space: nowrap;
       }
       .btn:hover {
         background: #4338ca;
+      }
+      .btn:active {
+        transform: scale(0.97);
       }
       .btn:disabled {
         background: #4b5563;
@@ -63,16 +71,183 @@
       .btn.active:hover {
         background: #b91c1c;
       }
-      .fps-group {
+      .btn-secondary {
+        background: #374151;
+      }
+      .btn-secondary:hover {
+        background: #4b5563;
+      }
+      .btn-experiment {
+        background: #0f766e;
+      }
+      .btn-experiment:hover {
+        background: #115e59;
+      }
+      /* Bottom-right Settings Gear FAB */
+      #settings-fab {
+        position: fixed;
+        right: calc(18px + env(safe-area-inset-right, 0px));
+        bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+        z-index: 40;
+        width: 52px;
+        height: 52px;
+        border-radius: 9999px;
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        background: rgba(24, 24, 27, 0.84);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        color: #f4f4f5;
         display: flex;
         align-items: center;
-        gap: 14px;
-        font-family: monospace;
-        font-size: 13px;
+        justify-content: center;
+        cursor: pointer;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+        transition: transform 0.18s ease, background 0.18s ease;
       }
-      .fps-badge {
+      #settings-fab:hover {
+        background: rgba(39, 39, 42, 0.94);
+      }
+      #settings-fab:active {
+        transform: scale(0.93);
+      }
+      #settings-fab svg {
+        width: 24px;
+        height: 24px;
+        transition: transform 0.3s ease;
+      }
+      #settings-fab.open svg {
+        transform: rotate(60deg);
+      }
+      /* Subtle bottom-left status toast (non-blocking) */
+      #status-toast {
+        position: fixed;
+        left: calc(16px + env(safe-area-inset-left, 0px));
+        bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+        z-index: 20;
+        font-size: 12px;
+        font-weight: 600;
+        color: #e4e4e7;
+        background: rgba(24, 24, 27, 0.72);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 9999px;
+        padding: 7px 12px;
+        pointer-events: none;
+        transition: opacity 0.25s ease;
+        max-width: calc(100vw - 98px);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #status-toast.hidden {
+        opacity: 0;
+      }
+      /* Settings Drawer / Mobile Bottom Sheet */
+      #settings-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 34;
+        background: rgba(0, 0, 0, 0.42);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.2s ease;
+      }
+      #settings-backdrop.open {
+        opacity: 1;
+        pointer-events: auto;
+      }
+      #settings-drawer {
+        position: fixed;
+        right: calc(14px + env(safe-area-inset-right, 0px));
+        bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+        z-index: 35;
+        width: min(360px, calc(100vw - 28px));
+        max-height: calc(100dvh - 110px - env(safe-area-inset-bottom, 0px));
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        background: rgba(24, 24, 27, 0.94);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 16px;
+        padding: 14px 16px 18px;
+        color: #f4f4f5;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        transform: translateY(16px) scale(0.98);
+        opacity: 0;
+        pointer-events: none;
+        transition: transform 0.22s ease, opacity 0.2s ease;
+        touch-action: pan-y;
+      }
+      #settings-drawer.open {
+        transform: translateY(0) scale(1);
+        opacity: 1;
+        pointer-events: auto;
+      }
+      .drawer-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-bottom: 8px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      }
+      .drawer-title {
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.3px;
+      }
+      .drawer-section {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .drawer-section-title {
+        font-size: 11px;
+        font-weight: 700;
+        color: #94a3b8;
+        letter-spacing: 0.6px;
+        text-transform: uppercase;
+      }
+      #webcam-preview {
+        width: 100%;
+        aspect-ratio: 4 / 3;
+        object-fit: cover;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        transform: scaleX(-1);
+        background: #09090b;
+        display: block;
+      }
+      .camera-controls-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .camera-status-text {
+        font-size: 12px;
+        color: #a1a1aa;
+      }
+      .metrics-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+        font-family: monospace;
+        font-size: 11.5px;
+      }
+      .metric-chip {
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 8px;
+        padding: 6px 8px;
         color: #a1a1aa;
         white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       .fps-val {
         font-weight: 700;
@@ -85,7 +260,6 @@
       }
       .grip-val {
         color: #94a3b8;
-        transition: color 0.15s ease;
       }
       .grip-val.gripped {
         color: #f43f5e;
@@ -93,15 +267,8 @@
       .grip-val.open {
         color: #34d399;
       }
-      .btn-secondary {
-        background: #374151;
-      }
-      .btn-secondary:hover {
-        background: #4b5563;
-      }
       .cube-val {
         color: #f59e0b;
-        transition: color 0.15s ease;
       }
       .cube-val.grabbed {
         color: #ec4899;
@@ -109,35 +276,26 @@
       .cube-val.hovered {
         color: #fbbf24;
       }
-      #webcam-preview {
-        position: absolute;
-        bottom: 16px;
-        right: 16px;
-        width: 180px;
-        border-radius: 8px;
-        border: 2px solid rgba(255, 255, 255, 0.2);
-        transform: scaleX(-1);
-        z-index: 10;
-        background: #000;
+      .drawer-actions-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
       }
-      #multipliers-overlay {
-        position: absolute;
-        top: 16px;
-        right: 16px;
-        z-index: 10;
-      }
+      /* Calibration panel nested inside Settings drawer */
       .multipliers-panel {
         display: flex;
         flex-direction: column;
         gap: 8px;
-        min-width: 210px;
-        padding: 10px 14px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        box-shadow: none;
       }
       .multipliers-header {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        margin-bottom: 2px;
       }
       .multipliers-title {
         font-size: 11px;
@@ -149,12 +307,11 @@
       .btn-icon {
         background: transparent;
         border: none;
-        color: #71717a;
+        color: #a1a1aa;
         cursor: pointer;
-        font-size: 14px;
-        padding: 2px 5px;
-        border-radius: 4px;
-        transition: all 0.15s ease;
+        font-size: 16px;
+        padding: 2px 6px;
+        border-radius: 6px;
         line-height: 1;
       }
       .btn-icon:hover {
@@ -168,59 +325,91 @@
       }
       .axis-label {
         font-weight: 700;
-        font-size: 13px;
+        font-size: 12px;
         width: 14px;
         text-align: center;
         font-family: monospace;
       }
-      .axis-x {
-        color: #38bdf8;
-      }
-      .axis-y {
-        color: #34d399;
-      }
-      .axis-z {
-        color: #a855f7;
-      }
-      .axis-s {
-        color: #f43f5e;
-      }
+      .axis-x { color: #38bdf8; }
+      .axis-y { color: #34d399; }
+      .axis-z { color: #a855f7; }
+      .axis-s { color: #f43f5e; }
       .axis-slider {
         flex: 1;
         -webkit-appearance: none;
         appearance: none;
-        height: 5px;
+        height: 6px;
         background: #3f3f46;
         border-radius: 3px;
         outline: none;
         cursor: pointer;
-        transition: background 0.15s ease;
-      }
-      .axis-slider:hover {
-        background: #52525b;
       }
       .axis-slider::-webkit-slider-thumb {
         -webkit-appearance: none;
         appearance: none;
-        width: 14px;
-        height: 14px;
+        width: 18px;
+        height: 18px;
         border-radius: 50%;
         background: #f4f4f5;
         box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
         cursor: pointer;
-        transition: transform 0.1s ease, background 0.15s ease;
-      }
-      .axis-slider::-webkit-slider-thumb:hover {
-        transform: scale(1.15);
-        background: #ffffff;
       }
       .axis-val {
         font-family: monospace;
-        font-size: 12px;
+        font-size: 11.5px;
         font-weight: 600;
         color: #e4e4e7;
-        width: 36px;
+        width: 44px;
         text-align: right;
+      }
+      .section-subtitle {
+        font-size: 10px;
+        font-weight: 700;
+        color: #71717a;
+        letter-spacing: 0.5px;
+        text-transform: uppercase;
+        margin-top: 4px;
+      }
+      .checkbox-row {
+        display: flex;
+        align-items: center;
+        margin-top: 4px;
+        padding-top: 6px;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .checkbox-label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        font-weight: 500;
+        color: #d4d4d8;
+        cursor: pointer;
+        user-select: none;
+      }
+      .custom-checkbox {
+        appearance: none;
+        -webkit-appearance: none;
+        width: 16px;
+        height: 16px;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        border-radius: 4px;
+        background: #27272a;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0;
+      }
+      .custom-checkbox:checked {
+        background: #38bdf8;
+        border-color: #38bdf8;
+      }
+      .custom-checkbox:checked::before {
+        content: "✓";
+        font-size: 11px;
+        color: #18181b;
+        font-weight: 900;
       }
       .preset-row {
         display: flex;
@@ -235,15 +424,10 @@
         background: #27272a;
         color: #f4f4f5;
         border: 1px solid rgba(255, 255, 255, 0.15);
-        border-radius: 4px;
-        padding: 4px 6px;
-        font-size: 11px;
+        border-radius: 6px;
+        padding: 6px 8px;
+        font-size: 12px;
         outline: none;
-        cursor: pointer;
-        transition: border-color 0.15s ease;
-      }
-      .preset-dropdown:focus {
-        border-color: #38bdf8;
       }
       .preset-dropdown option,
       .preset-dropdown optgroup {
@@ -254,150 +438,57 @@
         background: #3f3f46;
         color: #f4f4f5;
         border: 1px solid rgba(255, 255, 255, 0.1);
-        border-radius: 4px;
-        padding: 4px 8px;
-        font-size: 11px;
+        border-radius: 6px;
+        padding: 6px 10px;
+        font-size: 11.5px;
         font-weight: 600;
         cursor: pointer;
         white-space: nowrap;
-        transition: all 0.15s ease;
-      }
-      .btn-preset:hover {
-        background: #4f46e5;
-        border-color: #6366f1;
       }
       .btn-preset-del {
         background: #7f1d1d;
         color: #fca5a5;
         border-color: #991b1b;
-        padding: 4px 6px;
-      }
-      .btn-preset-del:hover {
-        background: #dc2626;
-        color: #fff;
-      }
-      .section-subtitle {
-        font-size: 10px;
-        font-weight: 700;
-        color: #71717a;
-        letter-spacing: 0.5px;
-        text-transform: uppercase;
-        margin-top: 4px;
-      }
-      .axis-slider.offset-slider {
-        background: #27272a;
-      }
-      .axis-slider.offset-slider:hover {
-        background: #3f3f46;
-      }
-      .checkbox-row {
-        display: flex;
-        align-items: center;
-        margin-top: 4px;
-        padding-top: 6px;
-        border-top: 1px solid rgba(255, 255, 255, 0.08);
-      }
-      .checkbox-label {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        font-size: 11px;
-        font-weight: 600;
-        color: #d4d4d8;
-        cursor: pointer;
-        user-select: none;
-      }
-      .custom-checkbox {
-        appearance: none;
-        -webkit-appearance: none;
-        width: 14px;
-        height: 14px;
-        border: 1px solid rgba(255, 255, 255, 0.25);
-        border-radius: 3px;
-        background: #27272a;
-        cursor: pointer;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        transition: all 0.15s ease;
-        margin: 0;
-        vertical-align: middle;
-      }
-      .custom-checkbox:checked {
-        background: #38bdf8;
-        border-color: #38bdf8;
-      }
-      .custom-checkbox:checked::before {
-        content: "✓";
-        font-size: 10px;
-        color: #18181b;
-        font-weight: 900;
-        line-height: 1;
-      }
-      .custom-checkbox:hover {
-        border-color: #38bdf8;
-      }
-      #hint-overlay {
-        position: absolute;
-        bottom: 16px;
-        left: 16px;
-        font-size: 13px;
-        color: #a1a1aa;
-        background: rgba(24, 24, 27, 0.7);
-        backdrop-filter: blur(4px);
-        padding: 6px 10px;
-        border-radius: 6px;
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        pointer-events: none;
-        z-index: 10;
       }
       .debug-hidden {
         display: none !important;
       }
-      .btn-experiment {
-        background: #0f766e;
-      }
-      .btn-experiment:hover {
-        background: #115e59;
-      }
+      /* Experiment mode overlays */
       #experiment-hud {
-        position: absolute;
-        top: 16px;
+        position: fixed;
+        top: calc(12px + env(safe-area-inset-top, 0px));
         left: 50%;
         transform: translateX(-50%);
         z-index: 15;
         display: none;
+        max-width: calc(100vw - 24px);
       }
       .experiment-hud-panel {
-        padding: 10px 20px;
-        gap: 18px;
-        border-radius: 10px;
-        background: rgba(24, 24, 27, 0.88);
-        border: 1px solid rgba(255, 255, 255, 0.14);
+        padding: 8px 14px;
+        gap: 12px;
+        flex-wrap: wrap;
+        justify-content: center;
       }
       .exp-hud-title {
-        font-size: 16px;
+        font-size: 14px;
         font-weight: 700;
-        color: #f4f4f5;
         font-family: monospace;
-        letter-spacing: 0.4px;
       }
       .exp-hud-guide {
-        font-size: 14px;
+        font-size: 12.5px;
         color: #d4d4d8;
       }
       .exp-key-badge {
         display: inline-block;
-        padding: 2px 7px;
+        padding: 1px 6px;
         border-radius: 4px;
         background: #27272a;
         border: 1px solid rgba(255, 255, 255, 0.2);
         font-family: monospace;
         font-weight: 700;
-        color: #f4f4f5;
       }
       #experiment-iti-banner {
-        position: absolute;
+        position: fixed;
         top: 50%;
         left: 50%;
         transform: translate(-50%, -50%);
@@ -406,16 +497,15 @@
         background: rgba(24, 24, 27, 0.92);
         border: 1px solid rgba(255, 255, 255, 0.18);
         border-radius: 12px;
-        padding: 18px 36px;
+        padding: 16px 28px;
         color: #f4f4f5;
-        font-size: 20px;
+        font-size: 18px;
         font-weight: 700;
-        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
       }
       .exp-modal-backdrop {
         position: fixed;
         inset: 0;
-        z-index: 30;
+        z-index: 50;
         display: none;
         align-items: center;
         justify-content: center;
@@ -423,26 +513,25 @@
         backdrop-filter: blur(6px);
       }
       .exp-modal-card {
-        width: 440px;
-        max-width: calc(100vw - 32px);
+        width: 420px;
+        max-width: calc(100vw - 28px);
         background: #18181b;
         border: 1px solid rgba(255, 255, 255, 0.15);
-        border-radius: 12px;
-        padding: 22px 24px;
+        border-radius: 14px;
+        padding: 20px;
         color: #f4f4f5;
-        box-shadow: 0 20px 48px rgba(0, 0, 0, 0.55);
         display: flex;
         flex-direction: column;
-        gap: 14px;
+        gap: 12px;
       }
       .exp-modal-title {
         margin: 0;
-        font-size: 18px;
+        font-size: 17px;
         font-weight: 700;
       }
       .exp-modal-desc {
         margin: 0;
-        font-size: 13px;
+        font-size: 12.5px;
         color: #a1a1aa;
         line-height: 1.5;
       }
@@ -463,12 +552,8 @@
         border: 1px solid rgba(255, 255, 255, 0.16);
         border-radius: 6px;
         padding: 8px 10px;
-        font-size: 14px;
+        font-size: 13px;
         outline: none;
-      }
-      .exp-input:focus,
-      .exp-select:focus {
-        border-color: #38bdf8;
       }
       .exp-preview-box {
         background: #27272a;
@@ -484,7 +569,6 @@
         align-items: center;
         justify-content: space-between;
         gap: 10px;
-        margin-top: 4px;
       }
       .exp-camera-row {
         display: flex;
@@ -492,7 +576,7 @@
         justify-content: space-between;
         gap: 10px;
         padding: 8px 10px;
-        border-radius: 6px;
+        border-radius: 8px;
         background: rgba(255, 255, 255, 0.04);
         border: 1px solid rgba(255, 255, 255, 0.08);
       }
@@ -520,27 +604,143 @@
         opacity: 0.45;
         cursor: not-allowed;
       }
+      @media (max-width: 480px) {
+        #settings-drawer {
+          left: calc(12px + env(safe-area-inset-left, 0px));
+          right: calc(12px + env(safe-area-inset-right, 0px));
+          width: auto;
+          bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+        }
+      }
     </style>
   </head>
   <body>
     <div id="canvas-container"></div>
-    <div id="ui-overlay">
-      <div class="panel">
-        <button id="toggle-camera-btn" class="btn" disabled>Initializing...</button>
-        <button id="reset-cube-btn" class="btn btn-secondary">Reset Cubes</button>
-        <button id="toggle-mode-btn" class="btn btn-experiment">Experiment Mode</button>
-        <div class="fps-group">
-          <span class="fps-badge">Render: <span id="render-fps" class="fps-val fps-render">--</span> FPS</span>
-          <span class="fps-badge">Inference: <span id="inference-fps" class="fps-val fps-inference">--</span> FPS</span>
-          <span class="fps-badge">Pinch: <span id="grip-status" class="fps-val grip-val">--</span></span>
-          <span class="fps-badge">Cube: <span id="cube-status" class="fps-val cube-val">Free</span></span>
+
+    <!-- Subtle non-blocking status pill (bottom-left) -->
+    <div id="status-toast">カメラを起動中...</div>
+
+    <!-- Bottom-right Gear Settings Button -->
+    <button id="settings-fab" type="button" aria-label="設定を開く" aria-expanded="false" aria-controls="settings-drawer">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3"></circle>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+      </svg>
+    </button>
+
+    <div id="settings-backdrop"></div>
+
+    <!-- Settings Drawer (Camera Preview + Calibration + Actions) -->
+    <aside id="settings-drawer" aria-hidden="true">
+      <div class="drawer-header">
+        <span class="drawer-title">設定 / Settings</span>
+        <button id="settings-close-btn" class="btn-icon" type="button" aria-label="閉じる">✕</button>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">カメラビュー</div>
+        <video id="webcam-preview" autoplay playsinline muted></video>
+        <div class="camera-controls-row">
+          <span id="camera-status-text" class="camera-status-text">カメラ: 初期化中...</span>
+          <button id="toggle-camera-btn" class="btn" disabled>Initializing...</button>
         </div>
       </div>
-    </div>
+
+      <div class="drawer-section">
+        <div class="drawer-section-title">ステータス</div>
+        <div class="metrics-grid">
+          <div class="metric-chip">Render: <span id="render-fps" class="fps-val fps-render">--</span> FPS</div>
+          <div class="metric-chip">Infer: <span id="inference-fps" class="fps-val fps-inference">--</span> FPS</div>
+          <div class="metric-chip">Pinch: <span id="grip-status" class="fps-val grip-val">--</span></div>
+          <div class="metric-chip">State: <span id="cube-status" class="fps-val cube-val">Ready</span></div>
+        </div>
+      </div>
+
+      <div class="drawer-section" id="multipliers-overlay">
+        <div class="drawer-section-title">キャリブレーション</div>
+        <div id="multipliers-panel" class="multipliers-panel">
+          <div class="multipliers-header">
+            <span class="multipliers-title">Hand Calibration</span>
+            <button id="reset-multipliers-btn" class="btn-icon" title="Reset all to default">↺</button>
+          </div>
+          <div id="calibration-locked-banner">🔒 実験中は設定を変更できません</div>
+
+          <div class="section-subtitle">Sensitivity Multipliers</div>
+          <div class="slider-row">
+            <span class="axis-label axis-x">X</span>
+            <input type="range" id="slider-x" class="axis-slider" min="0.2" max="5.0" step="0.1" value="1.0" />
+            <span id="val-x" class="axis-val">1.0x</span>
+          </div>
+          <div class="slider-row">
+            <span class="axis-label axis-y">Y</span>
+            <input type="range" id="slider-y" class="axis-slider" min="0.2" max="5.0" step="0.1" value="1.0" />
+            <span id="val-y" class="axis-val">1.0x</span>
+          </div>
+          <div class="slider-row">
+            <span class="axis-label axis-z">Z</span>
+            <input type="range" id="slider-z" class="axis-slider" min="0.2" max="5.0" step="0.1" value="1.0" />
+            <span id="val-z" class="axis-val">1.0x</span>
+          </div>
+
+          <div class="section-subtitle">Position Offsets</div>
+          <div class="slider-row">
+            <span class="axis-label axis-x">X</span>
+            <input type="range" id="offset-slider-x" class="axis-slider" min="-2.0" max="2.0" step="0.05" value="0.0" />
+            <span id="offset-val-x" class="axis-val">+0.0m</span>
+          </div>
+          <div class="slider-row">
+            <span class="axis-label axis-y">Y</span>
+            <input type="range" id="offset-slider-y" class="axis-slider" min="-1.5" max="1.5" step="0.05" value="0.0" />
+            <span id="offset-val-y" class="axis-val">+0.0m</span>
+          </div>
+          <div class="slider-row">
+            <span class="axis-label axis-z">Z</span>
+            <input type="range" id="offset-slider-z" class="axis-slider" min="-2.0" max="2.0" step="0.05" value="0.0" />
+            <span id="offset-val-z" class="axis-val">+0.0m</span>
+          </div>
+
+          <div class="section-subtitle">Grab Stickiness</div>
+          <div class="slider-row">
+            <span class="axis-label axis-s" title="Grab Stickiness (frames)">S</span>
+            <input type="range" id="slider-stickiness" class="axis-slider" min="0" max="30" step="1" value="8" />
+            <span id="val-stickiness" class="axis-val">8f</span>
+          </div>
+
+          <div class="checkbox-row">
+            <label class="checkbox-label" for="flip-z-checkbox">
+              <input type="checkbox" id="flip-z-checkbox" class="custom-checkbox" />
+              <span>Flip Z-Axis &amp; Hand Direction</span>
+            </label>
+          </div>
+
+          <div class="preset-row">
+            <select id="preset-select" class="preset-dropdown" title="Select Preset">
+              <optgroup label="Default Presets" id="preset-defaults-group"></optgroup>
+              <optgroup label="Saved Presets" id="preset-custom-group"></optgroup>
+            </select>
+            <button id="save-preset-btn" class="btn-preset">+ Save</button>
+            <button id="delete-preset-btn" class="btn-preset btn-preset-del" style="display: none;">✕</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="drawer-section">
+        <div class="drawer-actions-row">
+          <button id="reset-cube-btn" class="btn btn-secondary">リセット</button>
+          <button id="toggle-mode-btn" class="btn btn-experiment">実験モード</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Hidden placeholders for compatibility with existing experiment references -->
+    <div id="ui-overlay" aria-hidden="true"></div>
+    <div id="hint-overlay" class="debug-hidden" aria-hidden="true"></div>
+
+    <!-- Experiment Mode HUD & Modals -->
     <div id="experiment-hud">
       <div class="panel experiment-hud-panel">
         <span id="exp-hud-title" class="exp-hud-title">Trial: 1 / 24</span>
-        <span id="exp-hud-guide" class="exp-hud-guide">左が重い: <span class="exp-key-badge">←</span> キー / 右が重い: <span class="exp-key-badge">→</span> キー</span>
+        <span id="exp-hud-guide" class="exp-hud-guide">左が重い: <span class="exp-key-badge">←</span> / 右が重い: <span class="exp-key-badge">→</span></span>
         <button id="exp-next-step-btn" class="btn btn-secondary" style="display: none;">次へ (Step 2) →</button>
       </div>
     </div>
@@ -548,7 +748,7 @@
     <div id="experiment-setup-modal" class="exp-modal-backdrop">
       <div class="exp-modal-card">
         <h2 class="exp-modal-title">実験モード セットアップ (C/D比 検証)</h2>
-        <p class="exp-modal-desc">被験者IDと開始フェーズを設定し、カメラを起動してから実験を開始してください（実験中は <strong>H</strong> キーでデバッグUIを表示できます）。</p>
+        <p class="exp-modal-desc">被験者IDと開始フェーズを設定し、実験を開始してください（実験中は右下の歯車ボタンまたは <strong>H</strong> キーで設定を表示できます）。</p>
         <div class="exp-field">
           <label for="exp-participant-id">被験者ID (Participant ID)</label>
           <input id="exp-participant-id" class="exp-input" type="text" value="P01" placeholder="P01" />
@@ -576,11 +776,11 @@
           </div>
         </div>
         <div class="exp-camera-row">
-          <span id="exp-camera-status" class="exp-camera-status">カメラ: 未起動</span>
+          <span id="exp-camera-status" class="exp-camera-status">カメラ: 起動中...</span>
           <button id="exp-camera-btn" class="btn" disabled>Initializing...</button>
         </div>
         <div class="exp-modal-actions">
-          <button id="exp-exit-mode-btn" class="btn btn-secondary">Sandboxへ戻る</button>
+          <button id="exp-exit-mode-btn" class="btn btn-secondary">デモへ戻る</button>
           <button id="exp-start-btn" class="btn">実験開始</button>
         </div>
       </div>
@@ -595,75 +795,6 @@
         </div>
       </div>
     </div>
-    <div id="multipliers-overlay">
-      <div id="multipliers-panel" class="panel multipliers-panel">
-        <div class="multipliers-header">
-          <span class="multipliers-title">Hand Calibration</span>
-          <button id="reset-multipliers-btn" class="btn-icon" title="Reset all to default">↺</button>
-        </div>
-        <div id="calibration-locked-banner">🔒 実験中は設定を変更できません</div>
-        <div class="section-subtitle">Sensitivity Multipliers</div>
-        <div class="slider-row">
-          <span class="axis-label axis-x">X</span>
-          <input type="range" id="slider-x" class="axis-slider" min="0.2" max="5.0" step="0.1" value="1.0" />
-          <span id="val-x" class="axis-val">1.0x</span>
-        </div>
-        <div class="slider-row">
-          <span class="axis-label axis-y">Y</span>
-          <input type="range" id="slider-y" class="axis-slider" min="0.2" max="5.0" step="0.1" value="1.0" />
-          <span id="val-y" class="axis-val">1.0x</span>
-        </div>
-        <div class="slider-row">
-          <span class="axis-label axis-z">Z</span>
-          <input type="range" id="slider-z" class="axis-slider" min="0.2" max="5.0" step="0.1" value="1.0" />
-          <span id="val-z" class="axis-val">1.0x</span>
-        </div>
-
-        <div class="section-subtitle">Position Offsets</div>
-        <div class="slider-row">
-          <span class="axis-label axis-x">X</span>
-          <input type="range" id="offset-slider-x" class="axis-slider offset-slider" min="-2.0" max="2.0" step="0.05" value="0.0" />
-          <span id="offset-val-x" class="axis-val">+0.0m</span>
-        </div>
-        <div class="slider-row">
-          <span class="axis-label axis-y">Y</span>
-          <input type="range" id="offset-slider-y" class="axis-slider offset-slider" min="-1.5" max="1.5" step="0.05" value="0.0" />
-          <span id="offset-val-y" class="axis-val">+0.0m</span>
-        </div>
-        <div class="slider-row">
-          <span class="axis-label axis-z">Z</span>
-          <input type="range" id="offset-slider-z" class="axis-slider offset-slider" min="-2.0" max="2.0" step="0.05" value="0.0" />
-          <span id="offset-val-z" class="axis-val">+0.0m</span>
-        </div>
-
-        <div class="section-subtitle">Grab Stickiness</div>
-        <div class="slider-row">
-          <span class="axis-label axis-s" title="Grab Stickiness (frames)">S</span>
-          <input type="range" id="slider-stickiness" class="axis-slider" min="0" max="30" step="1" value="8" title="Frames to hold grab after un-grabbing is detected" />
-          <span id="val-stickiness" class="axis-val" title="8 frames (~133ms)">8f</span>
-        </div>
-
-        <div class="checkbox-row">
-          <label class="checkbox-label" for="flip-z-checkbox">
-            <input type="checkbox" id="flip-z-checkbox" class="custom-checkbox" />
-            <span>Flip Z-Axis & Hand Direction</span>
-          </label>
-        </div>
-
-        <div class="preset-row">
-          <select id="preset-select" class="preset-dropdown" title="Select Preset">
-            <optgroup label="Default Presets" id="preset-defaults-group"></optgroup>
-            <optgroup label="Saved Presets" id="preset-custom-group"></optgroup>
-          </select>
-          <button id="save-preset-btn" class="btn-preset" title="Save current values as new preset">+ Save</button>
-          <button id="delete-preset-btn" class="btn-preset btn-preset-del" title="Delete this custom preset" style="display: none;">✕</button>
-        </div>
-      </div>
-    </div>
-    <div id="hint-overlay">
-      3 Cubes: Light (left, 1.2x Y), Normal (center, 1.0x Y), Heavy (right, 0.8x Y). Pinch thumb &amp; index to grab, release to throw. ('R' resets cubes)
-    </div>
-    <video id="webcam-preview" autoplay playsinline muted style="display: none;"></video>
     <script type="module" src="/main.js"></script>
   </body>
 </html>

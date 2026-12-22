@@ -34,6 +34,45 @@ const inferenceFpsEl = document.getElementById('inference-fps');
 const gripStatusEl = document.getElementById('grip-status');
 const cubeStatusEl = document.getElementById('cube-status');
 const webcamPreview = document.getElementById('webcam-preview');
+const cameraStatusText = document.getElementById('camera-status-text');
+const statusToast = document.getElementById('status-toast');
+const settingsFab = document.getElementById('settings-fab');
+const settingsDrawer = document.getElementById('settings-drawer');
+const settingsBackdrop = document.getElementById('settings-backdrop');
+const settingsCloseBtn = document.getElementById('settings-close-btn');
+
+let toastHideTimer = null;
+function showStatusToast(message, autoHideMs = 0) {
+  if (!statusToast) return;
+  if (toastHideTimer) {
+    clearTimeout(toastHideTimer);
+    toastHideTimer = null;
+  }
+  statusToast.textContent = message;
+  statusToast.classList.remove('hidden');
+  if (autoHideMs > 0) {
+    toastHideTimer = setTimeout(() => {
+      statusToast.classList.add('hidden');
+    }, autoHideMs);
+  }
+}
+
+let settingsOpen = false;
+function setSettingsOpen(open) {
+  settingsOpen = Boolean(open);
+  settingsDrawer?.classList.toggle('open', settingsOpen);
+  settingsBackdrop?.classList.toggle('open', settingsOpen);
+  settingsFab?.classList.toggle('open', settingsOpen);
+  settingsFab?.setAttribute('aria-expanded', String(settingsOpen));
+  settingsDrawer?.setAttribute('aria-hidden', String(!settingsOpen));
+}
+
+settingsFab?.addEventListener('click', () => {
+  app.unlockAudio();
+  setSettingsOpen(!settingsOpen);
+});
+settingsCloseBtn?.addEventListener('click', () => setSettingsOpen(false));
+settingsBackdrop?.addEventListener('click', () => setSettingsOpen(false));
 
 // Experiment UI Elements
 const experimentHud = document.getElementById('experiment-hud');
@@ -442,6 +481,77 @@ function syncCameraButtons({ disabled, label, active, statusText }) {
   if (expCameraStatus && statusText) {
     expCameraStatus.textContent = statusText;
   }
+  if (cameraStatusText && statusText) {
+    cameraStatusText.textContent = statusText;
+  }
+}
+
+async function startCamera() {
+  if (handDetector.isStreaming) return;
+  try {
+    syncCameraButtons({
+      disabled: true,
+      label: '起動中...',
+      active: false,
+      statusText: 'カメラ: 起動中...',
+    });
+    showStatusToast('カメラを起動中...');
+    inferenceFrameCount = 0;
+    lastInferenceFpsTime = performance.now();
+
+    await handDetector.startWebcam({
+      videoElement: webcamPreview,
+      onResults: (result) => {
+        app.updateHands(result);
+
+        // Update grip status
+        const hand = result.hands?.[0];
+        if (hand?.grip) {
+          const { isGripped, ratio, state } = hand.grip;
+          if (gripStatusEl) {
+            gripStatusEl.textContent = `${state} (${ratio.toFixed(2)})`;
+            gripStatusEl.className = `fps-val grip-val ${isGripped ? 'gripped' : 'open'}`;
+          }
+        } else if (gripStatusEl) {
+          gripStatusEl.textContent = '--';
+          gripStatusEl.className = 'fps-val grip-val';
+        }
+
+        // Calculate background worker inference FPS
+        inferenceFrameCount++;
+        const now = performance.now();
+        const elapsed = now - lastInferenceFpsTime;
+        if (elapsed >= 500) {
+          const currentFps = Math.round((inferenceFrameCount * 1000) / elapsed);
+          if (inferenceFpsEl) inferenceFpsEl.textContent = currentFps;
+          inferenceFrameCount = 0;
+          lastInferenceFpsTime = now;
+        }
+      },
+    });
+
+    syncCameraButtons({
+      disabled: false,
+      label: 'カメラ停止',
+      active: true,
+      statusText: 'カメラ: 起動中 (OK)',
+    });
+    showStatusToast('カメラ起動完了・手でスイッチを操作', 2600);
+  } catch (err) {
+    console.error('Camera access error:', err);
+    syncCameraButtons({
+      disabled: false,
+      label: 'カメラ開始',
+      active: false,
+      statusText: 'カメラ: 未接続 / 許可なし',
+    });
+    showStatusToast('カメラ未接続（タップ操作可）', 4000);
+    if (inferenceFpsEl) inferenceFpsEl.textContent = '--';
+    if (gripStatusEl) {
+      gripStatusEl.textContent = '--';
+      gripStatusEl.className = 'fps-val grip-val';
+    }
+  }
 }
 
 async function toggleCamera() {
@@ -449,78 +559,22 @@ async function toggleCamera() {
 
   if (handDetector.isStreaming) {
     handDetector.stopWebcam();
-    webcamPreview.style.display = 'none';
     syncCameraButtons({
       disabled: false,
-      label: 'Start Camera',
+      label: 'カメラ開始',
       active: false,
-      statusText: 'カメラ: 未起動',
+      statusText: 'カメラ: 停止中',
     });
-    inferenceFpsEl.textContent = '--';
-    gripStatusEl.textContent = '--';
-    gripStatusEl.className = 'fps-val grip-val';
-    inferenceFrameCount = 0;
-    app.clearHands();
-  } else {
-    try {
-      syncCameraButtons({
-        disabled: true,
-        label: 'Starting Camera...',
-        active: false,
-        statusText: 'カメラ: 起動中...',
-      });
-      webcamPreview.style.display = 'block';
-      inferenceFrameCount = 0;
-      lastInferenceFpsTime = performance.now();
-
-      await handDetector.startWebcam({
-        videoElement: webcamPreview,
-        onResults: (result) => {
-          app.updateHands(result);
-
-          // Update grip status
-          const hand = result.hands?.[0];
-          if (hand?.grip) {
-            const { isGripped, ratio, state } = hand.grip;
-            gripStatusEl.textContent = `${state} (${ratio.toFixed(2)})`;
-            gripStatusEl.className = `fps-val grip-val ${isGripped ? 'gripped' : 'open'}`;
-          } else {
-            gripStatusEl.textContent = '--';
-            gripStatusEl.className = 'fps-val grip-val';
-          }
-
-          // Calculate background worker inference FPS
-          inferenceFrameCount++;
-          const now = performance.now();
-          const elapsed = now - lastInferenceFpsTime;
-          if (elapsed >= 500) {
-            const currentFps = Math.round((inferenceFrameCount * 1000) / elapsed);
-            inferenceFpsEl.textContent = currentFps;
-            inferenceFrameCount = 0;
-            lastInferenceFpsTime = now;
-          }
-        },
-      });
-
-      syncCameraButtons({
-        disabled: false,
-        label: 'Stop Camera',
-        active: true,
-        statusText: 'カメラ: 起動中 (OK)',
-      });
-    } catch (err) {
-      console.error('Camera access error:', err);
-      syncCameraButtons({
-        disabled: false,
-        label: 'Start Camera',
-        active: false,
-        statusText: 'カメラ: エラー',
-      });
-      webcamPreview.style.display = 'none';
-      inferenceFpsEl.textContent = '--';
+    showStatusToast('カメラ停止中（タップ操作可）', 2400);
+    if (inferenceFpsEl) inferenceFpsEl.textContent = '--';
+    if (gripStatusEl) {
       gripStatusEl.textContent = '--';
       gripStatusEl.className = 'fps-val grip-val';
     }
+    inferenceFrameCount = 0;
+    app.clearHands();
+  } else {
+    await startCamera();
   }
 }
 
@@ -529,18 +583,21 @@ async function init() {
     await handDetector.initialize();
     syncCameraButtons({
       disabled: false,
-      label: 'Start Camera',
+      label: 'カメラ開始',
       active: false,
       statusText: 'カメラ: 準備完了',
     });
+    // Auto-start camera on load for seamless mobile experience
+    await startCamera();
   } catch (err) {
     console.error('Failed to initialize HandDetector:', err);
     syncCameraButtons({
       disabled: true,
-      label: 'Init Failed',
+      label: '初期化失敗',
       active: false,
       statusText: 'カメラ: 初期化失敗',
     });
+    showStatusToast('ハンド検出初期化失敗（タップ操作可）', 4500);
   }
 }
 
@@ -566,11 +623,9 @@ function setCalibrationControlsLocked(locked) {
 
 function updateDebugUiVisibility() {
   const inCalibration = currentMode === 'experiment' && isCalibrationPhase;
-  const showAllDebug = currentMode === 'sandbox' || debugUiVisible;
-  uiOverlay?.classList.toggle('debug-hidden', !(showAllDebug || inCalibration));
-  multipliersOverlay?.classList.toggle('debug-hidden', !(showAllDebug || inCalibration));
-  hintOverlay?.classList.toggle('debug-hidden', !showAllDebug);
-  webcamPreview?.classList.toggle('debug-hidden', !(showAllDebug || inCalibration));
+  if (inCalibration) {
+    setSettingsOpen(true);
+  }
 }
 
 function syncPhaseUrlParam(phase) {
@@ -710,11 +765,12 @@ function setAppMode(nextMode) {
 
   if (normalized === 'experiment') {
     debugUiVisible = false;
-    if (toggleModeBtn) toggleModeBtn.textContent = 'Sandbox Mode';
+    setSettingsOpen(false);
+    if (toggleModeBtn) toggleModeBtn.textContent = 'デモモード';
     experimentManager.resetToSetup();
   } else {
     debugUiVisible = true;
-    if (toggleModeBtn) toggleModeBtn.textContent = 'Experiment Mode';
+    if (toggleModeBtn) toggleModeBtn.textContent = '実験モード';
     renderExperimentState(experimentManager.getState());
   }
   syncPhaseUrlParam(normalized === 'experiment' ? experimentManager.phase : null);
@@ -768,7 +824,7 @@ expExitModeBtn?.addEventListener('click', () => {
   setAppMode('sandbox');
 });
 
-// Keyboard shortcuts: 'R' reset cubes, 'H' toggle debug UI in experiment mode, ArrowLeft/ArrowRight 2AFC response
+// Keyboard shortcuts: 'R' reset switches/cubes, 'H' toggle settings drawer, ArrowLeft/ArrowRight 2AFC response
 window.addEventListener('keydown', (e) => {
   const tag = e.target?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -778,13 +834,12 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (currentMode === 'experiment') {
-    if (e.key === 'h' || e.key === 'H') {
-      debugUiVisible = !debugUiVisible;
-      updateDebugUiVisibility();
-      return;
-    }
+  if (e.key === 'h' || e.key === 'H') {
+    setSettingsOpen(!settingsOpen);
+    return;
+  }
 
+  if (currentMode === 'experiment') {
     if (!e.repeat && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       if (experimentManager.phase === 'step2') {
         e.preventDefault();

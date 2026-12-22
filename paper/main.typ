@@ -7,9 +7,9 @@
   ],
   authors: (
     (
-      name: "htnk",
+      name: "田中 裕",
       organization: [3D Hand Web Project],
-      email: "2gn@users.noreply.github.com",
+      email: "bp24031@shibaura-it.ac.jp",
     ),
   ),
   index-terms: (
