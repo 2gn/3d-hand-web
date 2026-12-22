@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 245" font-family="Noto Sans CJK JP, Liberation Sans, sans-serif">
+  <rect x="0" y="0" width="420" height="245" fill="#ffffff"/>
+
+  <!-- Title -->
+  <text x="220" y="20" font-size="10.5" font-weight="bold" fill="#0f172a" text-anchor="middle">P01 予備試行（24試行）における「基準より重い」回答率</text>
+
+  <!-- Plot area: x=68..388 (w=320), y=42..188 (h=146) -->
+  <!-- Gridlines -->
+  <line x1="68" y1="42" x2="388" y2="42" stroke="#e2e8f0" stroke-width="0.8"/>
+  <line x1="68" y1="78.5" x2="388" y2="78.5" stroke="#e2e8f0" stroke-width="0.8"/>
+  <line x1="68" y1="115" x2="388" y2="115" stroke="#dc2626" stroke-width="1.1" stroke-dasharray="5 3"/>
+  <line x1="68" y1="151.5" x2="388" y2="151.5" stroke="#e2e8f0" stroke-width="0.8"/>
+
+  <!-- Axes -->
+  <line x1="68" y1="40" x2="68" y2="188" stroke="#334155" stroke-width="1.3"/>
+  <line x1="68" y1="188" x2="388" y2="188" stroke="#334155" stroke-width="1.3"/>
+
+  <!-- Y tick labels -->
+  <text x="61" y="45" font-size="8.5" fill="#334155" text-anchor="end">100%</text>
+  <text x="61" y="81.5" font-size="8.5" fill="#334155" text-anchor="end">75%</text>
+  <text x="61" y="118" font-size="8.5" fill="#dc2626" font-weight="bold" text-anchor="end">50%</text>
+  <text x="61" y="154.5" font-size="8.5" fill="#334155" text-anchor="end">25%</text>
+  <text x="61" y="191" font-size="8.5" fill="#334155" text-anchor="end">0%</text>
+
+  <!-- Y axis label -->
+  <text x="18" y="115" font-size="9" fill="#0f172a" text-anchor="middle" transform="rotate(-90 18 115)">「基準 (λ=1.0) より重い」回答率 (%)</text>
+
+  <!-- Bar 1: lambda < 1.0 -> 66.7% => height = 146 * 0.667 = 97.38 => y = 188 - 97.38 = 90.62 -->
+  <rect x="114" y="90.6" width="84" height="97.4" rx="2" fill="#1d4ed8" fill-opacity="0.88" stroke="#1e3a8a" stroke-width="1"/>
+  <text x="156" y="84" font-size="10.5" font-weight="bold" fill="#1e3a8a" text-anchor="middle">66.7%</text>
+  <text x="156" y="142" font-size="8.2" fill="#ffffff" text-anchor="middle">(8 / 12 試行)</text>
+  <text x="156" y="205" font-size="9.2" font-weight="bold" fill="#0f172a" text-anchor="middle">λ &lt; 1.0</text>
+  <text x="156" y="218" font-size="7.8" fill="#475569" text-anchor="middle">重い設定 (0.7, 0.8, 0.9)</text>
+
+  <!-- Bar 2: lambda > 1.0 -> 33.3% => height = 146 * 0.333 = 48.62 => y = 188 - 48.62 = 139.38 -->
+  <rect x="258" y="139.4" width="84" height="48.6" rx="2" fill="#60a5fa" fill-opacity="0.88" stroke="#2563eb" stroke-width="1"/>
+  <text x="300" y="133" font-size="10.5" font-weight="bold" fill="#1e40af" text-anchor="middle">33.3%</text>
+  <text x="300" y="167" font-size="8.2" fill="#0f172a" text-anchor="middle">(4 / 12 試行)</text>
+  <text x="300" y="205" font-size="9.2" font-weight="bold" fill="#0f172a" text-anchor="middle">λ &gt; 1.0</text>
+  <text x="300" y="218" font-size="7.8" fill="#475569" text-anchor="middle">軽い設定 (1.1, 1.2, 1.3)</text>
+
+  <!-- 50% Chance & PSE callout -->
+  <rect x="294" y="96" width="90" height="16" rx="3" fill="#fef2f2" stroke="#fca5a5" stroke-width="0.8"/>
+  <text x="339" y="107" font-size="7.8" font-weight="bold" fill="#b91c1c" text-anchor="middle">チャンスレベル (50%)</text>
+
+  <!-- PSE footnote box -->
+  <rect x="114" y="226" width="228" height="16" rx="3" fill="#f8fafc" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="228" y="237" font-size="7.9" fill="#334155" text-anchor="middle">推定主観的等価点 (PSE): λ = 0.99（experiment_P01_20261218.csv）</text>
+</svg>
