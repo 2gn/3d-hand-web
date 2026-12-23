@@ -1,4 +1,4 @@
-import { App } from './app.js';
+import { App, MOBILE_BREAKPOINT_PX } from './app.js';
 import { HandDetector } from './handDetector.js';
 import { PresetManager, DEFAULT_PRESETS } from './presetManager.js';
 import {
@@ -6,6 +6,9 @@ import {
   isParticipantIdEven,
   computeExplorationAssignment,
 } from './experimentManager.js';
+
+const mobileQuery = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT_PX}px)`);
+let layoutMode = mobileQuery.matches ? 'mobile' : 'desktop';
 
 const urlParams = new URLSearchParams(window.location.search);
 const initialPhaseParam = urlParams.get('phase');
@@ -16,7 +19,7 @@ let currentMode =
 
 // Initialize Three.js Application
 const container = document.getElementById('canvas-container');
-const app = new App(container, { mode: currentMode });
+const app = new App(container, { mode: currentMode, layoutMode });
 
 // Preset Manager for Hand Multipliers
 const presetManager = new PresetManager();
@@ -40,6 +43,14 @@ const settingsFab = document.getElementById('settings-fab');
 const settingsDrawer = document.getElementById('settings-drawer');
 const settingsBackdrop = document.getElementById('settings-backdrop');
 const settingsCloseBtn = document.getElementById('settings-close-btn');
+const drawerCameraSlot = document.getElementById('drawer-camera-slot');
+const drawerMetricsSlot = document.getElementById('drawer-metrics-slot');
+const drawerCalibrationSlot = document.getElementById('drawer-calibration-slot');
+const drawerActionsSlot = document.getElementById('drawer-actions-slot');
+const drawerActionsRow = document.getElementById('drawer-actions-row');
+const desktopTopPanel = document.getElementById('desktop-top-panel');
+const desktopCalibrationSlot = document.getElementById('desktop-calibration-slot');
+const metricsGrid = document.getElementById('metrics-grid');
 
 let toastHideTimer = null;
 function showStatusToast(message, autoHideMs = 0) {
@@ -532,19 +543,21 @@ async function startCamera() {
 
     syncCameraButtons({
       disabled: false,
-      label: 'カメラ停止',
+      label: layoutMode === 'mobile' ? 'カメラ停止' : 'Stop Camera',
       active: true,
       statusText: 'カメラ: 起動中 (OK)',
     });
+    updateDebugUiVisibility();
     showStatusToast('カメラ起動完了・手でスイッチを操作', 2600);
   } catch (err) {
     console.error('Camera access error:', err);
     syncCameraButtons({
       disabled: false,
-      label: 'カメラ開始',
+      label: layoutMode === 'mobile' ? 'カメラ開始' : 'Start Camera',
       active: false,
       statusText: 'カメラ: 未接続 / 許可なし',
     });
+    updateDebugUiVisibility();
     showStatusToast('カメラ未接続（タップ操作可）', 4000);
     if (inferenceFpsEl) inferenceFpsEl.textContent = '--';
     if (gripStatusEl) {
@@ -561,10 +574,11 @@ async function toggleCamera() {
     handDetector.stopWebcam();
     syncCameraButtons({
       disabled: false,
-      label: 'カメラ開始',
+      label: layoutMode === 'mobile' ? 'カメラ開始' : 'Start Camera',
       active: false,
       statusText: 'カメラ: 停止中',
     });
+    updateDebugUiVisibility();
     showStatusToast('カメラ停止中（タップ操作可）', 2400);
     if (inferenceFpsEl) inferenceFpsEl.textContent = '--';
     if (gripStatusEl) {
@@ -583,21 +597,25 @@ async function init() {
     await handDetector.initialize();
     syncCameraButtons({
       disabled: false,
-      label: 'カメラ開始',
+      label: layoutMode === 'mobile' ? 'カメラ開始' : 'Start Camera',
       active: false,
       statusText: 'カメラ: 準備完了',
     });
-    // Auto-start camera on load for seamless mobile experience
-    await startCamera();
+    // Auto-start camera only in mobile layout (where controls live inside the gear drawer)
+    if (layoutMode === 'mobile') {
+      await startCamera();
+    }
   } catch (err) {
     console.error('Failed to initialize HandDetector:', err);
     syncCameraButtons({
       disabled: true,
-      label: '初期化失敗',
+      label: layoutMode === 'mobile' ? '初期化失敗' : 'Init Failed',
       active: false,
       statusText: 'カメラ: 初期化失敗',
     });
-    showStatusToast('ハンド検出初期化失敗（タップ操作可）', 4500);
+    if (layoutMode === 'mobile') {
+      showStatusToast('ハンド検出初期化失敗（タップ操作可）', 4500);
+    }
   }
 }
 
@@ -621,10 +639,88 @@ function setCalibrationControlsLocked(locked) {
   }
 }
 
+function mountUiForLayout(nextLayout) {
+  if (nextLayout === 'desktop') {
+    if (desktopTopPanel) {
+      if (toggleBtn) desktopTopPanel.appendChild(toggleBtn);
+      if (drawerActionsRow) desktopTopPanel.appendChild(drawerActionsRow);
+      if (metricsGrid) desktopTopPanel.appendChild(metricsGrid);
+    }
+    if (desktopCalibrationSlot && multipliersOverlay) {
+      desktopCalibrationSlot.appendChild(multipliersOverlay);
+    }
+    if (webcamPreview && webcamPreview.parentElement !== document.body) {
+      document.body.appendChild(webcamPreview);
+    }
+  } else {
+    if (drawerCameraSlot) {
+      if (webcamPreview) drawerCameraSlot.insertBefore(webcamPreview, drawerCameraSlot.children[1] || null);
+      const cameraControlsGroup = document.getElementById('camera-controls-group');
+      if (cameraControlsGroup && toggleBtn) {
+        cameraControlsGroup.appendChild(toggleBtn);
+      }
+    }
+    if (drawerMetricsSlot && metricsGrid) {
+      drawerMetricsSlot.appendChild(metricsGrid);
+    }
+    if (drawerCalibrationSlot && multipliersOverlay) {
+      drawerCalibrationSlot.appendChild(multipliersOverlay);
+    }
+    if (drawerActionsSlot && drawerActionsRow) {
+      drawerActionsSlot.appendChild(drawerActionsRow);
+    }
+  }
+}
+
+function applyLayoutMode(nextLayout) {
+  layoutMode = nextLayout === 'mobile' ? 'mobile' : 'desktop';
+  document.body.dataset.layout = layoutMode;
+  mountUiForLayout(layoutMode);
+
+  if (layoutMode === 'desktop') {
+    setSettingsOpen(false);
+    if (resetCubeBtn) resetCubeBtn.textContent = 'Reset Cubes';
+    if (toggleModeBtn) {
+      toggleModeBtn.textContent =
+        currentMode === 'experiment' ? 'Sandbox Mode' : 'Experiment Mode';
+    }
+    if (toggleBtn && !toggleBtn.disabled) {
+      toggleBtn.textContent = handDetector.isStreaming ? 'Stop Camera' : 'Start Camera';
+    }
+  } else {
+    if (resetCubeBtn) resetCubeBtn.textContent = 'リセット';
+    if (toggleModeBtn) {
+      toggleModeBtn.textContent =
+        currentMode === 'experiment' ? 'デモモード' : '実験モード';
+    }
+    if (toggleBtn && !toggleBtn.disabled) {
+      toggleBtn.textContent = handDetector.isStreaming ? 'カメラ停止' : 'カメラ開始';
+    }
+  }
+
+  app.setLayoutMode(layoutMode);
+  updateDebugUiVisibility();
+}
+
 function updateDebugUiVisibility() {
   const inCalibration = currentMode === 'experiment' && isCalibrationPhase;
-  if (inCalibration) {
-    setSettingsOpen(true);
+  if (layoutMode === 'desktop') {
+    const showAllDebug = currentMode === 'sandbox' || debugUiVisible;
+    uiOverlay?.classList.toggle('debug-hidden', !(showAllDebug || inCalibration));
+    multipliersOverlay?.classList.toggle('debug-hidden', !(showAllDebug || inCalibration));
+    hintOverlay?.classList.toggle('debug-hidden', !showAllDebug);
+    webcamPreview?.classList.toggle(
+      'debug-hidden',
+      !(handDetector.isStreaming && (showAllDebug || inCalibration))
+    );
+  } else {
+    uiOverlay?.classList.remove('debug-hidden');
+    multipliersOverlay?.classList.remove('debug-hidden');
+    hintOverlay?.classList.add('debug-hidden');
+    webcamPreview?.classList.remove('debug-hidden');
+    if (inCalibration) {
+      setSettingsOpen(true);
+    }
   }
 }
 
@@ -766,11 +862,15 @@ function setAppMode(nextMode) {
   if (normalized === 'experiment') {
     debugUiVisible = false;
     setSettingsOpen(false);
-    if (toggleModeBtn) toggleModeBtn.textContent = 'デモモード';
+    if (toggleModeBtn) {
+      toggleModeBtn.textContent = layoutMode === 'desktop' ? 'Sandbox Mode' : 'デモモード';
+    }
     experimentManager.resetToSetup();
   } else {
     debugUiVisible = true;
-    if (toggleModeBtn) toggleModeBtn.textContent = '実験モード';
+    if (toggleModeBtn) {
+      toggleModeBtn.textContent = layoutMode === 'desktop' ? 'Experiment Mode' : '実験モード';
+    }
     renderExperimentState(experimentManager.getState());
   }
   syncPhaseUrlParam(normalized === 'experiment' ? experimentManager.phase : null);
@@ -835,7 +935,12 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (e.key === 'h' || e.key === 'H') {
-    setSettingsOpen(!settingsOpen);
+    if (layoutMode === 'desktop' && currentMode === 'experiment') {
+      debugUiVisible = !debugUiVisible;
+      updateDebugUiVisibility();
+    } else if (layoutMode === 'mobile') {
+      setSettingsOpen(!settingsOpen);
+    }
     return;
   }
 
@@ -850,10 +955,24 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+// Initialize layout mode UI and auto-switch when viewport crosses breakpoint
+applyLayoutMode(layoutMode);
+if (typeof mobileQuery.addEventListener === 'function') {
+  mobileQuery.addEventListener('change', (e) => {
+    applyLayoutMode(e.matches ? 'mobile' : 'desktop');
+  });
+} else if (typeof mobileQuery.addListener === 'function') {
+  mobileQuery.addListener((e) => {
+    applyLayoutMode(e.matches ? 'mobile' : 'desktop');
+  });
+}
+
 // Initialize mode UI on startup
 if (currentMode === 'experiment') {
   applyCalibrationForMode('experiment');
-  if (toggleModeBtn) toggleModeBtn.textContent = 'Sandbox Mode';
+  if (toggleModeBtn) {
+    toggleModeBtn.textContent = layoutMode === 'desktop' ? 'Sandbox Mode' : 'デモモード';
+  }
   if (initialPhaseParam === 'calibration') {
     experimentManager.startCalibration({ fromSetup: false });
   } else {
@@ -866,6 +985,8 @@ if (currentMode === 'experiment') {
     experimentManager.resetToSetup();
   }
 } else {
-  if (toggleModeBtn) toggleModeBtn.textContent = 'Experiment Mode';
+  if (toggleModeBtn) {
+    toggleModeBtn.textContent = layoutMode === 'desktop' ? 'Experiment Mode' : '実験モード';
+  }
 }
 updateDebugUiVisibility();

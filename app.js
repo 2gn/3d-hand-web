@@ -43,6 +43,17 @@ import spongeTextureUrl from './resources/images/sponge.jpg';
 import woodTextureUrl from './resources/images/wood.jpg';
 import metalTextureUrl from './resources/images/metal.png';
 
+export const MOBILE_BREAKPOINT_PX = 768;
+
+/**
+ * Determine initial layout mode from the viewport width.
+ * @returns {'mobile'|'desktop'}
+ */
+export function detectLayoutMode() {
+  if (typeof window === 'undefined') return 'desktop';
+  return window.innerWidth <= MOBILE_BREAKPOINT_PX ? 'mobile' : 'desktop';
+}
+
 // Initialize Rapier WebAssembly physics engine
 await RAPIER.init();
 
@@ -56,10 +67,15 @@ export class App {
    * @param {HTMLElement} [container=document.getElementById('canvas-container')]
    * @param {Object} [options]
    * @param {'sandbox'|'experiment'} [options.mode='sandbox']
+   * @param {'mobile'|'desktop'} [options.layoutMode]
    */
   constructor(container = document.getElementById('canvas-container'), options = {}) {
     this.container = container;
     this.mode = options.mode === 'experiment' ? 'experiment' : 'sandbox';
+    this.layoutMode =
+      options.layoutMode === 'mobile' || options.layoutMode === 'desktop'
+        ? options.layoutMode
+        : detectLayoutMode();
 
     // Core Three.js components
     this.scene = null;
@@ -313,6 +329,26 @@ export class App {
   }
 
   /**
+   * Switch between 'mobile' (3 vertical switches) and 'desktop' (3 physics cubes) layouts.
+   * @param {'mobile'|'desktop'} layoutMode
+   */
+  setLayoutMode(layoutMode) {
+    const nextLayout = layoutMode === 'mobile' ? 'mobile' : 'desktop';
+    if (this.layoutMode === nextLayout) return;
+
+    this.layoutMode = nextLayout;
+    if (this.mode === 'sandbox') {
+      this.clearHands();
+      this._disposeModeEntities();
+      this._setupModeWorld();
+      this._lastCubeState = 'Ready';
+      for (const cb of this._cubeStateCallbacks) {
+        cb('Ready');
+      }
+    }
+  }
+
+  /**
    * Dispose cubes and mode-specific Three.js visual guides.
    * @private
    */
@@ -368,10 +404,90 @@ export class App {
   }
 
   /**
-   * Set up the 3 vertically stacked virtual switch demo (mobile-oriented default).
+   * Set up the sandbox demo according to the active screen-size layout mode.
    * @private
    */
   _setupSandboxEntities() {
+    if (this.layoutMode === 'mobile') {
+      this._setupMobileSwitchDemo();
+    } else {
+      this._setupDesktopCubeDemo();
+    }
+  }
+
+  /**
+   * Restore default lighting, background, and floor visibility for cube worlds.
+   * @private
+   */
+  _restoreDefaultEnvironment() {
+    if (this.gridHelper) this.gridHelper.visible = true;
+    if (this.floor) this.floor.visible = true;
+    if (this.ambientLight) this.ambientLight.intensity = 0.9;
+    if (this.directionalLight) this.directionalLight.intensity = 1.5;
+    if (this.scene?.background && this.scene.background.isColor) {
+      this.scene.background.setHex(0x18181f);
+    }
+  }
+
+  /**
+   * Set up the 3-cube Sandbox world (desktop layout).
+   * @private
+   */
+  _setupDesktopCubeDemo() {
+    this._restoreDefaultEnvironment();
+
+    if (this.camera && this.controls) {
+      this.camera.position.set(0, 1.5, 3);
+      this.controls.target.set(0, 0, 0);
+      this.controls.update();
+    }
+
+    // Interactive Cubes: Light (left), Normal (center), Heavy (right) side-by-side
+    this.lightCube = new InteractiveCube({
+      scene: this.scene,
+      world: this.physicsWorld,
+      RAPIER,
+      id: 'light',
+      name: 'Light Cube',
+      weightType: 'light',
+      spawnPos: new THREE.Vector3(-0.65, 1.2, 0),
+      ungrabGraceFrames: this.stickiness,
+      texture: spongeTextureUrl,
+    });
+
+    this.normalCube = new InteractiveCube({
+      scene: this.scene,
+      world: this.physicsWorld,
+      RAPIER,
+      id: 'normal',
+      name: 'Normal Cube',
+      weightType: 'normal',
+      spawnPos: new THREE.Vector3(0.0, 1.2, 0),
+      ungrabGraceFrames: this.stickiness,
+      texture: woodTextureUrl,
+    });
+
+    this.heavyCube = new InteractiveCube({
+      scene: this.scene,
+      world: this.physicsWorld,
+      RAPIER,
+      id: 'heavy',
+      name: 'Heavy Cube',
+      weightType: 'heavy',
+      spawnPos: new THREE.Vector3(0.65, 1.2, 0),
+      ungrabGraceFrames: this.stickiness,
+      texture: metalTextureUrl,
+    });
+
+    this.cubes = [this.lightCube, this.normalCube, this.heavyCube];
+    this.cube = this.normalCube;
+  }
+
+  /**
+   * Set up the 3 vertically stacked virtual switch demo (mobile layout).
+   * @private
+   */
+  _setupMobileSwitchDemo() {
     this._frameSandboxCamera();
 
     if (this.gridHelper) this.gridHelper.visible = false;
@@ -401,6 +517,7 @@ export class App {
    * @private
    */
   _setupExperimentEntities() {
+    this._restoreDefaultEnvironment();
     if (this.camera && this.controls) {
       this.camera.position.set(0, 0.95, 2.0);
       this.controls.target.set(0, 0.28, 0);
@@ -1294,7 +1411,7 @@ export class App {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    if (this.mode === 'sandbox') {
+    if (this.mode === 'sandbox' && this.switchBoard) {
       this._frameSandboxCamera();
     }
   }

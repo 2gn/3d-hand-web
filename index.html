@@ -612,6 +612,99 @@
           bottom: calc(80px + env(safe-area-inset-bottom, 0px));
         }
       }
+      /* Automatic layout switching via body[data-layout] */
+      body[data-layout="desktop"] {
+        background-color: #18181f;
+      }
+      body[data-layout="desktop"] #settings-fab,
+      body[data-layout="desktop"] #settings-backdrop,
+      body[data-layout="desktop"] #settings-drawer,
+      body[data-layout="desktop"] #status-toast {
+        display: none !important;
+      }
+      body[data-layout="desktop"] #ui-overlay {
+        position: fixed;
+        top: 16px;
+        left: 16px;
+        z-index: 10;
+        display: flex;
+        align-items: center;
+      }
+      body[data-layout="desktop"] #ui-overlay .panel {
+        padding: 8px 12px;
+        gap: 10px;
+        flex-wrap: wrap;
+        max-width: calc(100vw - 320px);
+      }
+      body[data-layout="desktop"] #ui-overlay .metrics-grid {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      body[data-layout="desktop"] #ui-overlay .metric-chip {
+        background: transparent;
+        border: none;
+        padding: 0 2px;
+        font-size: 12px;
+      }
+      body[data-layout="desktop"] #ui-overlay .drawer-actions-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      body[data-layout="desktop"] #desktop-calibration-slot {
+        position: fixed;
+        top: 16px;
+        right: 16px;
+        z-index: 10;
+        width: 260px;
+      }
+      body[data-layout="desktop"] #multipliers-overlay {
+        display: flex;
+        flex-direction: column;
+        gap: 0;
+      }
+      body[data-layout="desktop"] #multipliers-overlay .drawer-section-title {
+        display: none;
+      }
+      body[data-layout="desktop"] #multipliers-panel {
+        background: rgba(24, 24, 27, 0.88);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 12px;
+        padding: 12px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+      }
+      body[data-layout="desktop"] #webcam-preview {
+        position: fixed;
+        bottom: 16px;
+        left: 16px;
+        width: 200px;
+        height: 150px;
+        aspect-ratio: auto;
+        z-index: 10;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+      }
+      body[data-layout="desktop"] #hint-overlay {
+        display: block;
+        position: fixed;
+        bottom: 16px;
+        left: 50%;
+        transform: translateX(-50%);
+        color: rgba(255, 255, 255, 0.62);
+        font-size: 12px;
+        pointer-events: none;
+        z-index: 5;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+        text-align: center;
+        white-space: nowrap;
+      }
+      body[data-layout="mobile"] #ui-overlay,
+      body[data-layout="mobile"] #desktop-calibration-slot,
+      body[data-layout="mobile"] #hint-overlay {
+        display: none !important;
+      }
     </style>
   </head>
   <body>
@@ -637,18 +730,18 @@
         <button id="settings-close-btn" class="btn-icon" type="button" aria-label="閉じる">✕</button>
       </div>
 
-      <div class="drawer-section">
+      <div class="drawer-section" id="drawer-camera-slot">
         <div class="drawer-section-title">カメラビュー</div>
         <video id="webcam-preview" autoplay playsinline muted></video>
-        <div class="camera-controls-row">
+        <div class="camera-controls-row" id="camera-controls-group">
           <span id="camera-status-text" class="camera-status-text">カメラ: 初期化中...</span>
           <button id="toggle-camera-btn" class="btn" disabled>Initializing...</button>
         </div>
       </div>
 
-      <div class="drawer-section">
+      <div class="drawer-section" id="drawer-metrics-slot">
         <div class="drawer-section-title">ステータス</div>
-        <div class="metrics-grid">
+        <div class="metrics-grid" id="metrics-grid">
           <div class="metric-chip">Render: <span id="render-fps" class="fps-val fps-render">--</span> FPS</div>
           <div class="metric-chip">Infer: <span id="inference-fps" class="fps-val fps-inference">--</span> FPS</div>
           <div class="metric-chip">Pinch: <span id="grip-status" class="fps-val grip-val">--</span></div>
@@ -656,6 +749,7 @@
         </div>
       </div>
 
+      <div id="drawer-calibration-slot">
       <div class="drawer-section" id="multipliers-overlay">
         <div class="drawer-section-title">キャリブレーション</div>
         <div id="multipliers-panel" class="multipliers-panel">
@@ -723,18 +817,24 @@
           </div>
         </div>
       </div>
+      </div>
 
-      <div class="drawer-section">
-        <div class="drawer-actions-row">
+      <div class="drawer-section" id="drawer-actions-slot">
+        <div class="drawer-actions-row" id="drawer-actions-row">
           <button id="reset-cube-btn" class="btn btn-secondary">リセット</button>
           <button id="toggle-mode-btn" class="btn btn-experiment">実験モード</button>
         </div>
       </div>
     </aside>
 
-    <!-- Hidden placeholders for compatibility with existing experiment references -->
-    <div id="ui-overlay" aria-hidden="true"></div>
-    <div id="hint-overlay" class="debug-hidden" aria-hidden="true"></div>
+    <!-- Desktop layout containers (elements are mounted here dynamically on >768px screens) -->
+    <div id="ui-overlay">
+      <div class="panel" id="desktop-top-panel"></div>
+    </div>
+    <div id="desktop-calibration-slot"></div>
+    <div id="hint-overlay">
+      3 Cubes: Light (left, 1.2x Y), Normal (center, 1.0x Y), Heavy (right, 0.8x Y). Pinch thumb &amp; index to grab, release to throw. ('R' resets cubes)
+    </div>
 
     <!-- Experiment Mode HUD & Modals -->
     <div id="experiment-hud">
